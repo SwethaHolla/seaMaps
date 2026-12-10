@@ -1,0 +1,34 @@
+# Render Blueprint for the SeaMaps API.
+# Commands run from the repository root (npm workspaces live there), so set the
+# Blueprint path to server/render.yaml when creating the Blueprint in Render.
+services:
+  - type: web
+    name: seamaps-api
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    # Deploys are triggered by the GitHub Actions deploy hook, not on every push.
+    autoDeployTrigger: 'off'
+    # --include=dev keeps TypeScript available even if NODE_ENV=production is set.
+    buildCommand: npm ci --include=dev && npm run build -w server
+    # The free plan has no pre-deploy command, so run migrations before each
+    # start. On a paid instance you can move this to preDeployCommand instead.
+    startCommand: npm run db:migrate:prod -w server && npm run start -w server
+    healthCheckPath: /api/health
+    envVars:
+      # Values are entered in the Render dashboard, never committed.
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
