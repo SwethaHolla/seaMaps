@@ -8,7 +8,6 @@ import { ErrorNotice } from '../components/ErrorNotice';
 import { Skeleton } from '../components/Skeleton';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
-  arrowMarkerIcon,
   categoryMarkerIcon,
   portMarkerIcon,
   shipMarkerIcon,
@@ -31,16 +30,6 @@ function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number): num
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
   return 2 * earthRadiusKm * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-function bearingDegrees(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const toRad = (value: number) => (value * Math.PI) / 180;
-  const dLng = toRad(bLng - aLng);
-  const lat1 = toRad(aLat);
-  const lat2 = toRad(bLat);
-  const y = Math.sin(dLng) * Math.cos(lat2);
-  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
 function MapFocus({ view }: { view: { center: [number, number]; zoom: number } | null }) {
@@ -249,15 +238,6 @@ export function MapPage() {
   }
 
   const center: [number, number] = [port.lat, port.lng];
-  const shipBearing = shipData
-    ? bearingDegrees(port.lat, port.lng, shipData.lat, shipData.lng)
-    : null;
-  const arrowPosition: [number, number] | null = shipData
-    ? [
-        port.lat + (shipData.lat - port.lat) * 0.78,
-        port.lng + (shipData.lng - port.lng) * 0.78,
-      ]
-    : null;
 
   return (
     <div className="space-y-4">
@@ -351,23 +331,16 @@ export function MapPage() {
             to={shipData ? [shipData.lat, shipData.lng] : null}
           />
 
-          {shipData && arrowPosition !== null && shipBearing !== null && (
-            <>
-              <Polyline
-                positions={[center, [shipData.lat, shipData.lng]]}
-                pathOptions={{
-                  color: '#34d399',
-                  weight: 2,
-                  opacity: 0.7,
-                  dashArray: '6 8',
-                }}
-              />
-              <Marker
-                position={arrowPosition}
-                icon={arrowMarkerIcon(shipBearing)}
-                alt="Ship direction"
-              />
-            </>
+          {shipData && (
+            <Polyline
+              positions={[center, [shipData.lat, shipData.lng]]}
+              pathOptions={{
+                color: '#34d399',
+                weight: 2,
+                opacity: 0.7,
+                dashArray: '6 8',
+              }}
+            />
           )}
 
         <Marker position={center} icon={portMarkerIcon()}>

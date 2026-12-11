@@ -183,7 +183,8 @@ describe('MapPage', () => {
     expect((await screen.findAllByText(/MMSI 123456789/)).length).toBeGreaterThan(0);
     expect(screen.getByText(/was 3\.6 km from Rotterdam/)).toBeInTheDocument();
     expect(screen.getByTestId('ship-arrow-line')).toBeInTheDocument();
-    expect(screen.getByTestId('ship-pointer')).toBeInTheDocument();
+    expect(screen.queryByTestId('ship-pointer')).not.toBeInTheDocument();
+    expect(screen.getByText(/Last position/)).toBeInTheDocument();
     expect(fitBounds).toHaveBeenCalledWith(
       [
         [51.92, 4.48],
