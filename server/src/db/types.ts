@@ -8,6 +8,8 @@ export interface UserRow {
   vessel: string | null;
   role: UserRole;
   next_port_id: number | null;
+  vessel_mmsi: string | null;
+  override_destination_raw: string | null;
   created_at: Date;
 }
 
@@ -39,5 +41,13 @@ export interface GroupRow {
   name: string;
   description: string | null;
   meetup_at: Date | null;
+  created_at: Date;
+}
+
+export interface MessageRow {
+  id: number;
+  group_id: number;
+  sender_id: number;
+  body: string;
   created_at: Date;
 }

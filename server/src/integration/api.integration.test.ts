@@ -3,6 +3,7 @@ import { app } from '../app';
 import { SESSION_COOKIE } from '../auth/cookies';
 import { signSessionToken } from '../auth/jwt';
 import { pool, query } from '../db/pool';
+import { persistReport } from '../jobs/aisSync';
 
 jest.mock('@google/genai', () => {
   const generateContent = jest.fn();
@@ -47,14 +48,19 @@ function sessionCookie(res: request.Response): string {
 
 async function truncateAll(): Promise<void> {
   await query(
-    'TRUNCATE TABLE group_places, group_members, groups, places, users, ports RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE messages, group_places, group_members, groups, places, users, ports, vessels, port_aliases RESTART IDENTITY CASCADE',
   );
 }
 
-async function insertPort(name = 'Test Port', lat = 0, lng = 0): Promise<number> {
+async function insertPort(
+  name = 'Test Port',
+  lat = 0,
+  lng = 0,
+  timezone = 'UTC',
+): Promise<number> {
   const { rows } = await query<{ id: number }>(
-    'INSERT INTO ports (name, country, lat, lng) VALUES ($1, $2, $3, $4) RETURNING id',
-    [name, 'Testland', lat, lng],
+    'INSERT INTO ports (name, country, lat, lng, timezone) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+    [name, 'Testland', lat, lng, timezone],
   );
   return rows[0].id;
 }
@@ -99,6 +105,23 @@ async function createGroup(ownerCookie: string, portId: number, name = 'Crew Mee
     .send({ portId, name });
   expect(res.status).toBe(201);
   return res.body.group.id as number;
+}
+
+async function joinGroup(groupId: number, cookie: string): Promise<void> {
+  const res = await request(app)
+    .post(`/api/groups/${groupId}/members`)
+    .set('Cookie', cookie)
+    .set('Origin', ORIGIN)
+    .send({});
+  expect(res.status).toBe(204);
+}
+
+async function insertMessage(groupId: number, senderId: number, body: string): Promise<number> {
+  const { rows } = await query<{ id: number }>(
+    'INSERT INTO messages (group_id, sender_id, body) VALUES ($1, $2, $3) RETURNING id::int AS id',
+    [groupId, senderId, body],
+  );
+  return rows[0].id;
 }
 
 describeWithDatabase('API integration', () => {
@@ -302,6 +325,164 @@ describeWithDatabase('API integration', () => {
     });
   });
 
+  describe('group chat', () => {
+    async function chatGroup(): Promise<{
+      owner: { id: number; cookie: string };
+      groupId: number;
+    }> {
+      const portId = await insertPort('Chat Port', 0, 0, 'Europe/Amsterdam');
+      const owner = await insertUser('Owner');
+      const groupId = await createGroup(owner.cookie, portId);
+      return { owner, groupId };
+    }
+
+    it('forbids a non-member on all three chat routes', async () => {
+      const { groupId } = await chatGroup();
+      const outsider = await insertUser('Outsider');
+
+      const list = await request(app)
+        .get(`/api/groups/${groupId}/messages`)
+        .set('Cookie', outsider.cookie);
+      expect(list.status).toBe(403);
+
+      const send = await request(app)
+        .post(`/api/groups/${groupId}/messages`)
+        .set('Cookie', outsider.cookie)
+        .set('Origin', ORIGIN)
+        .send({ body: 'sneaking in' });
+      expect(send.status).toBe(403);
+
+      const read = await request(app)
+        .post(`/api/groups/${groupId}/read`)
+        .set('Cookie', outsider.cookie)
+        .set('Origin', ORIGIN)
+        .send({ lastMessageId: 1 });
+      expect(read.status).toBe(403);
+    });
+
+    it('pages newer messages with after and older ones with before', async () => {
+      const { owner, groupId } = await chatGroup();
+      for (let i = 1; i <= 60; i += 1) {
+        await insertMessage(groupId, owner.id, `message ${i}`);
+      }
+
+      const newest = await request(app)
+        .get(`/api/groups/${groupId}/messages`)
+        .set('Cookie', owner.cookie);
+      expect(newest.status).toBe(200);
+      expect(newest.body.messages).toHaveLength(50);
+      expect(newest.body.messages[0].id).toBe(11);
+      expect(newest.body.messages[49].id).toBe(60);
+      expect(newest.body.hasMore).toBe(true);
+      expect(newest.body.readers[0]).toMatchObject({
+        userId: owner.id,
+        name: 'Owner',
+        lastReadMessageId: null,
+      });
+
+      const older = await request(app)
+        .get(`/api/groups/${groupId}/messages?before=11`)
+        .set('Cookie', owner.cookie);
+      expect(older.status).toBe(200);
+      expect(older.body.messages.map((m: { id: number }) => m.id)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      ]);
+      expect(older.body.hasMore).toBe(false);
+
+      const newer = await request(app)
+        .get(`/api/groups/${groupId}/messages?after=5`)
+        .set('Cookie', owner.cookie);
+      expect(newer.status).toBe(200);
+      expect(newer.body.messages[0].id).toBe(6);
+      expect(newer.body.messages[49].id).toBe(55);
+      expect(newer.body.hasMore).toBe(true);
+    });
+
+    it('counts unread messages after the marker, excluding your own', async () => {
+      const { owner, groupId } = await chatGroup();
+      const joiner = await insertUser('Joiner');
+      await joinGroup(groupId, joiner.cookie);
+
+      await insertMessage(groupId, owner.id, 'owner one');
+      await insertMessage(groupId, joiner.id, 'joiner one');
+      const marker = await insertMessage(groupId, joiner.id, 'joiner two');
+      await insertMessage(groupId, owner.id, 'owner two');
+      const longBody = 'x'.repeat(120);
+      await insertMessage(groupId, joiner.id, longBody);
+
+      await query(
+        'UPDATE group_members SET last_read_message_id = $1 WHERE group_id = $2 AND user_id = $3',
+        [marker, groupId, owner.id],
+      );
+
+      const res = await request(app).get('/api/me/groups').set('Cookie', owner.cookie);
+
+      expect(res.status).toBe(200);
+      const groups = res.body.groups as Array<{
+        id: number;
+        lastMessage: { senderName: string; body: string } | null;
+      }>;
+      const group = groups.find((g) => g.id === groupId);
+      expect(group).toMatchObject({
+        id: groupId,
+        portName: 'Chat Port',
+        portTimezone: 'Europe/Amsterdam',
+        memberCount: 2,
+        unreadCount: 1,
+      });
+      const lastMessage = group?.lastMessage;
+      expect(lastMessage?.senderName).toBe('Joiner');
+      expect(lastMessage?.body).toHaveLength(80);
+    });
+
+    it('never moves the read marker backwards', async () => {
+      const { owner, groupId } = await chatGroup();
+      const first = await insertMessage(groupId, owner.id, 'one');
+      await insertMessage(groupId, owner.id, 'two');
+      const third = await insertMessage(groupId, owner.id, 'three');
+
+      const advance = await request(app)
+        .post(`/api/groups/${groupId}/read`)
+        .set('Cookie', owner.cookie)
+        .set('Origin', ORIGIN)
+        .send({ lastMessageId: third });
+      expect(advance.status).toBe(204);
+
+      const backwards = await request(app)
+        .post(`/api/groups/${groupId}/read`)
+        .set('Cookie', owner.cookie)
+        .set('Origin', ORIGIN)
+        .send({ lastMessageId: first });
+      expect(backwards.status).toBe(204);
+
+      const { rows } = await query<{ marker: number }>(
+        'SELECT last_read_message_id::int AS marker FROM group_members WHERE group_id = $1 AND user_id = $2',
+        [groupId, owner.id],
+      );
+      expect(rows[0].marker).toBe(third);
+    });
+
+    it('sends a trimmed message and rejects a body over 1000 characters', async () => {
+      const { owner, groupId } = await chatGroup();
+
+      const ok = await request(app)
+        .post(`/api/groups/${groupId}/messages`)
+        .set('Cookie', owner.cookie)
+        .set('Origin', ORIGIN)
+        .send({ body: '  hello crew  ' });
+      expect(ok.status).toBe(201);
+      expect(ok.body.message).toMatchObject({ senderId: owner.id, body: 'hello crew' });
+
+      const tooLong = await request(app)
+        .post(`/api/groups/${groupId}/messages`)
+        .set('Cookie', owner.cookie)
+        .set('Origin', ORIGIN)
+        .send({ body: 'a'.repeat(1001) });
+      expect(tooLong.status).toBe(400);
+      expect(tooLong.body.fields).toHaveProperty('body');
+    });
+  });
+
   describe('places', () => {
     it('returns places sorted by distance from the port', async () => {
       const portId = await insertPort('Distance Port', 0, 0);
@@ -386,6 +567,150 @@ describeWithDatabase('API integration', () => {
 
       expect(res.status).toBe(503);
       expect(res.body).toEqual({ error: 'Assistant unavailable, try again later' });
+    });
+  });
+
+  describe('next port from AIS', () => {
+    async function insertAisUser(
+      email: string,
+      options: { nextPortId?: number | null; vesselMmsi?: string | null } = {},
+    ): Promise<{ id: number; cookie: string }> {
+      const { rows } = await query<{ id: number }>(
+        `INSERT INTO users (email, password_hash, name, next_port_id, vessel_mmsi)
+         VALUES ($1, 'not-a-real-hash', 'AIS Crew', $2, $3)
+         RETURNING id`,
+        [email, options.nextPortId ?? null, options.vesselMmsi ?? null],
+      );
+      const id = rows[0].id;
+      return { id, cookie: `${SESSION_COOKIE}=${signSessionToken(id, 'crew')}` };
+    }
+
+    async function insertVessel(
+      mmsi: string,
+      matchedPortId: number | null,
+      destination: string | null,
+      updatedHoursAgo: number,
+    ): Promise<void> {
+      await query(
+        `INSERT INTO vessels (mmsi, name, ais_destination_raw, matched_port_id, ais_updated_at)
+         VALUES ($1, 'Test Vessel', $2, $3, now() - ($4 || ' hours')::interval)`,
+        [mmsi, destination, matchedPortId, updatedHoursAgo],
+      );
+    }
+
+    async function effectivePort(cookie: string): Promise<number | null> {
+      const res = await request(app).get('/api/me').set('Cookie', cookie);
+      expect(res.status).toBe(200);
+      return res.body.user.nextPortId as number | null;
+    }
+
+    it('registers a vessel when a crew member saves their MMSI', async () => {
+      const user = await insertAisUser('mmsi@example.com');
+
+      const res = await request(app)
+        .patch('/api/me')
+        .set('Cookie', user.cookie)
+        .set('Origin', ORIGIN)
+        .send({ vesselMmsi: '987654321' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.user.vesselMmsi).toBe('987654321');
+
+      const vessel = await query('SELECT mmsi FROM vessels WHERE mmsi = $1', ['987654321']);
+      expect(vessel.rows).toHaveLength(1);
+
+      const stored = await query<{ vessel_mmsi: string | null }>(
+        'SELECT vessel_mmsi FROM users WHERE id = $1',
+        [user.id],
+      );
+      expect(stored.rows[0].vessel_mmsi).toBe('987654321');
+    });
+
+    it('returns the last known ship position for the map tracker', async () => {
+      await insertVessel('123456789', null, 'NLRTM', 1);
+      await query(
+        `UPDATE vessels
+         SET last_lat = 51.9, last_lng = 4.4, last_sog = 12.4, last_cog = 86.7,
+             last_heading = 87, position_updated_at = now()
+         WHERE mmsi = $1`,
+        ['123456789'],
+      );
+      const user = await insertAisUser('tracker@example.com', { vesselMmsi: '123456789' });
+
+      const res = await request(app).get('/api/me/ship').set('Cookie', user.cookie);
+
+      expect(res.status).toBe(200);
+      expect(res.body.ship).toMatchObject({
+        mmsi: '123456789',
+        lat: 51.9,
+        lng: 4.4,
+        sog: 12.4,
+        cog: 86.7,
+        heading: 87,
+      });
+      expect(typeof res.body.ship.updatedAt).toBe('string');
+    });
+
+    it('falls back to Rotterdam for the demo user', async () => {
+      const rotterdam = await insertPort('Rotterdam');
+      const demo = await insertAisUser('demo@seamaps.app');
+
+      expect(await effectivePort(demo.cookie)).toBe(rotterdam);
+    });
+
+    it('uses a fresh AIS matched port when there is no manual override', async () => {
+      const rotterdam = await insertPort('Rotterdam');
+      const hamburg = await insertPort('Hamburg', 53.5, 9.9);
+      await insertVessel('123456789', hamburg, 'DEHAM', 1);
+      const user = await insertAisUser('ais@example.com', { vesselMmsi: '123456789' });
+
+      expect(await effectivePort(user.cookie)).toBe(hamburg);
+      expect(await effectivePort(user.cookie)).not.toBe(rotterdam);
+    });
+
+    it('ignores AIS data older than 72 hours', async () => {
+      const hamburg = await insertPort('Hamburg', 53.5, 9.9);
+      await insertVessel('123456789', hamburg, 'DEHAM', 73);
+      const user = await insertAisUser('stale@example.com', { vesselMmsi: '123456789' });
+
+      expect(await effectivePort(user.cookie)).toBeNull();
+    });
+
+    it('lets a manual override win over AIS, then clears it when AIS changes', async () => {
+      const rotterdam = await insertPort('Rotterdam');
+      const hamburg = await insertPort('Hamburg', 53.5, 9.9);
+      await insertVessel('123456789', rotterdam, 'NLRTM', 1);
+      const user = await insertAisUser('override@example.com', { vesselMmsi: '123456789' });
+
+      const patched = await request(app)
+        .patch('/api/me')
+        .set('Cookie', user.cookie)
+        .set('Origin', ORIGIN)
+        .send({ nextPortId: hamburg });
+
+      expect(patched.status).toBe(200);
+      expect(patched.body.user.nextPortId).toBe(hamburg);
+
+      const stored = await query<{ override_destination_raw: string | null }>(
+        'SELECT override_destination_raw FROM users WHERE id = $1',
+        [user.id],
+      );
+      expect(stored.rows[0].override_destination_raw).toBe('NLRTM');
+
+      await persistReport(pool, {
+        mmsi: '123456789',
+        name: 'Test Vessel',
+        destination: 'DEHAM',
+        matchedPortId: rotterdam,
+        eta: null,
+      });
+
+      const afterChange = await query<{ next_port_id: number | null }>(
+        'SELECT next_port_id FROM users WHERE id = $1',
+        [user.id],
+      );
+      expect(afterChange.rows[0].next_port_id).toBeNull();
+      expect(await effectivePort(user.cookie)).toBe(rotterdam);
     });
   });
 });

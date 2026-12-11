@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { getGroups, getPlaces, getPorts } from '../api/resources';
-import type { GroupSummary, Place } from '../api/types';
+import type { GroupSummary, MyGroup, Place } from '../api/types';
 import { useAuth } from '../auth/context';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { Skeleton } from '../components/Skeleton';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { groupPlacesByCategory } from '../lib/places';
+import { formatUnreadBadge } from '../lib/unread';
+import { HomeMeetupsCard } from '../meetups/UpcomingMeetups';
+import { useMyGroups } from '../mygroups/context';
 
 function PlaceCard({ place }: { place: Place }) {
   return (
@@ -36,6 +39,74 @@ function GroupCard({ group }: { group: GroupSummary }) {
         <p className="mt-1 text-xs text-cyan-300">{new Date(group.meetup_at).toLocaleString()}</p>
       )}
     </Link>
+  );
+}
+
+function activityTime(group: MyGroup): number {
+  return group.lastMessage ? new Date(group.lastMessage.createdAt).getTime() : 0;
+}
+
+function RecentGroupRow({ group }: { group: MyGroup }) {
+  const badge = formatUnreadBadge(group.unreadCount);
+
+  return (
+    <Link
+      to={`/groups/${group.id}?tab=chat`}
+      className="block rounded-xl border border-slate-800 bg-slate-900/60 p-4 transition hover:border-cyan-400/40 hover:bg-slate-900"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate font-medium text-slate-100">{group.name}</p>
+          <p className="mt-1 text-xs text-slate-400">{group.portName}</p>
+        </div>
+        {badge && (
+          <span className="shrink-0 rounded-full bg-cyan-400 px-2 py-0.5 text-xs font-semibold text-slate-950">
+            {badge}
+          </span>
+        )}
+      </div>
+      <p className="mt-2 truncate text-xs text-slate-400">
+        {group.lastMessage ? (
+          <>
+            <span>{group.lastMessage.senderName}: </span>
+            {group.lastMessage.body}
+          </>
+        ) : (
+          'No messages yet'
+        )}
+      </p>
+    </Link>
+  );
+}
+
+function MyGroupsSection() {
+  const { groups } = useMyGroups();
+  const recent = [...groups].sort((a, b) => activityTime(b) - activityTime(a)).slice(0, 3);
+
+  return (
+    <section className="space-y-3" aria-labelledby="recent-groups-heading">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="recent-groups-heading" className="text-lg font-semibold text-slate-100">
+          My groups
+        </h2>
+        <Link
+          to="/my-groups"
+          className="text-sm font-medium text-cyan-300 hover:text-cyan-200"
+        >
+          See all
+        </Link>
+      </div>
+
+      {recent.length === 0 ? (
+        <p className="text-sm text-slate-400">You haven&apos;t joined any groups yet.</p>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {recent.map((group) => (
+            <RecentGroupRow key={group.id} group={group} />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -153,6 +224,8 @@ export function HomePage() {
 
   return (
     <div className="space-y-6">
+      <HomeMeetupsCard />
+
       <section
         className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
         aria-labelledby="next-port-heading"
@@ -217,6 +290,8 @@ export function HomePage() {
           </div>
         )}
       </section>
+
+      <MyGroupsSection />
 
       {nextPortId === null ? (
         <section className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center">

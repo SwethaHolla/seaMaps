@@ -60,6 +60,17 @@ export interface UpdateGroupInput {
   meetupAt?: string | null;
 }
 
+export interface ShipPosition {
+  mmsi: string;
+  name: string | null;
+  lat: number;
+  lng: number;
+  sog: number | null;
+  cog: number | null;
+  heading: number | null;
+  updatedAt: string;
+}
+
 export interface CrewProfile {
   id: number;
   name: string;
@@ -88,4 +99,42 @@ export interface ChatRequest {
 export interface ChatResponse {
   reply: string;
   places: ChatPlaceReference[];
+}
+
+export interface GroupMessage {
+  id: number;
+  senderId: number;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface MessageReader {
+  userId: number;
+  name: string;
+  lastReadMessageId: number | null;
+}
+
+export interface MessagesResponse {
+  messages: GroupMessage[];
+  readers: MessageReader[];
+  hasMore: boolean;
+}
+
+export interface MyGroupLastMessage {
+  id: number;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface MyGroup {
+  id: number;
+  name: string;
+  portName: string;
+  portTimezone: string;
+  meetupAt: string | null;
+  memberCount: number;
+  unreadCount: number;
+  lastMessage: MyGroupLastMessage | null;
 }

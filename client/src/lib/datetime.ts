@@ -7,6 +7,25 @@ export function formatLocalDateTime(iso: string): string {
   });
 }
 
+export function formatLocalTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatDateTimeInZone(iso: string, timeZone: string): string {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone,
+    });
+  } catch {
+    return formatLocalDateTime(iso);
+  }
+}
+
 export function toDateTimeLocalValue(iso: string | null): string {
   if (!iso) {
     return '';

@@ -5,10 +5,14 @@ import type {
   CreateGroupInput,
   CrewProfile,
   GroupDetail,
+  GroupMessage,
   GroupSummary,
+  MessagesResponse,
+  MyGroup,
   Place,
   PlaceBase,
   Port,
+  ShipPosition,
   UpdateGroupInput,
 } from './types';
 
@@ -22,6 +26,11 @@ export async function getPlaces(portId: number, limit = 6): Promise<Place[]> {
     `/api/places?portId=${portId}&limit=${limit}`,
   );
   return data.places;
+}
+
+export async function getMyShip(): Promise<ShipPosition | null> {
+  const data = await apiFetch<{ ship: ShipPosition | null }>('/api/me/ship');
+  return data.ship;
 }
 
 export async function getGroups(portId: number): Promise<GroupSummary[]> {
@@ -80,4 +89,44 @@ export async function addPlaceToGroup(groupId: number, placeId: number): Promise
 
 export async function sendChatMessage(input: ChatRequest): Promise<ChatResponse> {
   return apiFetch<ChatResponse>('/api/chat', { method: 'POST', body: input });
+}
+
+export interface MessageQuery {
+  after?: number;
+  before?: number;
+  limit?: number;
+}
+
+export async function getGroupMessages(
+  groupId: number,
+  query: MessageQuery = {},
+): Promise<MessagesResponse> {
+  const params = new URLSearchParams();
+  if (query.after !== undefined) params.set('after', String(query.after));
+  if (query.before !== undefined) params.set('before', String(query.before));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const suffix = params.toString();
+  return apiFetch<MessagesResponse>(
+    `/api/groups/${groupId}/messages${suffix ? `?${suffix}` : ''}`,
+  );
+}
+
+export async function sendGroupMessage(groupId: number, body: string): Promise<GroupMessage> {
+  const data = await apiFetch<{ message: GroupMessage }>(`/api/groups/${groupId}/messages`, {
+    method: 'POST',
+    body: { body },
+  });
+  return data.message;
+}
+
+export async function markGroupRead(groupId: number, lastMessageId: number): Promise<void> {
+  await apiFetch<void>(`/api/groups/${groupId}/read`, {
+    method: 'POST',
+    body: { lastMessageId },
+  });
+}
+
+export async function getMyGroups(): Promise<MyGroup[]> {
+  const data = await apiFetch<{ groups: MyGroup[] }>('/api/me/groups');
+  return data.groups;
 }

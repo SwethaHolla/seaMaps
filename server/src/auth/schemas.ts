@@ -25,5 +25,11 @@ export const loginSchema = z.object({
 export const updateMeSchema = z.object({
   name: nameSchema.optional(),
   vessel: z.string().trim().min(1).max(100).nullable().optional(),
+  vesselMmsi: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{9}$/, 'MMSI must be 9 digits')
+    .nullable()
+    .optional(),
   nextPortId: z.number().int().positive().nullable().optional(),
 });

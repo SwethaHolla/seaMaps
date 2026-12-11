@@ -12,6 +12,7 @@ export function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
     email: 'demo@seamaps.app',
     name: 'Demo Crew',
     vessel: 'MV Horizon',
+    vesselMmsi: null,
     role: 'crew',
     nextPortId: null,
     createdAt: '2026-01-01T00:00:00.000Z',

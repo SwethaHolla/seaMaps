@@ -28,6 +28,8 @@ function makeUser(overrides: Partial<UserRow> = {}): UserRow {
     vessel: null,
     role: 'crew',
     next_port_id: null,
+    vessel_mmsi: null,
+    override_destination_raw: null,
     created_at: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
@@ -63,6 +65,7 @@ describe('POST /api/auth/signup', () => {
       email: 'demo@seamaps.app',
       name: 'Demo Crew',
       vessel: null,
+      vesselMmsi: null,
       role: 'crew',
       nextPortId: null,
       createdAt: expect.any(String),
@@ -219,6 +222,7 @@ describe('GET /api/me', () => {
   it('returns the current user without the password hash', async () => {
     const token = signSessionToken(7, 'crew');
     mockQuery.mockResolvedValueOnce({ rows: [makeUser({ next_port_id: 1 })] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ port_id: 1 }] });
 
     const res = await request(app)
       .get('/api/me')
@@ -231,10 +235,60 @@ describe('GET /api/me', () => {
   });
 });
 
+describe('GET /api/me/ship', () => {
+  it('returns the last known ship position', async () => {
+    const token = signSessionToken(7, 'crew');
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          mmsi: '123456789',
+          name: 'MV Horizon',
+          lat: 51.92,
+          lng: 4.48,
+          sog: 12.4,
+          cog: 86.7,
+          heading: 87,
+          updated_at: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ],
+    });
+
+    const res = await request(app)
+      .get('/api/me/ship')
+      .set('X-Forwarded-For', nextIp())
+      .set('Cookie', `seamaps_session=${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.ship).toMatchObject({
+      mmsi: '123456789',
+      name: 'MV Horizon',
+      lat: 51.92,
+      lng: 4.48,
+      sog: 12.4,
+      cog: 86.7,
+      heading: 87,
+    });
+  });
+
+  it('returns null when the ship has no known position', async () => {
+    const token = signSessionToken(7, 'crew');
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const res = await request(app)
+      .get('/api/me/ship')
+      .set('X-Forwarded-For', nextIp())
+      .set('Cookie', `seamaps_session=${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.ship).toBeNull();
+  });
+});
+
 describe('PATCH /api/me', () => {
   it('updates the profile name', async () => {
     const token = signSessionToken(7, 'crew');
     mockQuery.mockResolvedValueOnce({ rows: [makeUser({ name: 'New Name' })] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ port_id: null }] });
 
     const res = await request(app)
       .patch('/api/me')
@@ -266,6 +320,7 @@ describe('PATCH /api/me', () => {
     const token = signSessionToken(7, 'crew');
     mockQuery.mockResolvedValueOnce({ rows: [{ id: 1 }] });
     mockQuery.mockResolvedValueOnce({ rows: [makeUser({ next_port_id: 1 })] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ port_id: 1 }] });
 
     const res = await request(app)
       .patch('/api/me')
@@ -276,6 +331,40 @@ describe('PATCH /api/me', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.user.nextPortId).toBe(1);
+  });
+
+  it('registers a vessel and saves the MMSI', async () => {
+    const token = signSessionToken(7, 'crew');
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    mockQuery.mockResolvedValueOnce({ rows: [makeUser({ vessel_mmsi: '123456789' })] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ port_id: null }] });
+
+    const res = await request(app)
+      .patch('/api/me')
+      .set('Origin', ORIGIN)
+      .set('X-Forwarded-For', nextIp())
+      .set('Cookie', `seamaps_session=${token}`)
+      .send({ vesselMmsi: '123456789' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.user.vesselMmsi).toBe('123456789');
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    expect(String(mockQuery.mock.calls[0][0])).toContain('INSERT INTO vessels');
+  });
+
+  it('rejects an MMSI that is not nine digits', async () => {
+    const token = signSessionToken(7, 'crew');
+
+    const res = await request(app)
+      .patch('/api/me')
+      .set('Origin', ORIGIN)
+      .set('X-Forwarded-For', nextIp())
+      .set('Cookie', `seamaps_session=${token}`)
+      .send({ vesselMmsi: '12345' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.fields).toHaveProperty('vesselMmsi');
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
 

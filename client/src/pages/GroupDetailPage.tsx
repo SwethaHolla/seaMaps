@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { deleteGroup, getGroup, joinGroup, leaveGroup, updateGroup } from '../api/resources';
 import type { GroupDetail, GroupMember, GroupSummary } from '../api/types';
 import { useAuth } from '../auth/context';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { FormField } from '../components/FormField';
+import { MeetupTimeInput } from '../components/MeetupTimeInput';
 import { Skeleton } from '../components/Skeleton';
+import { GroupChat } from '../groups/GroupChat';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
   dateTimeLocalToIso,
@@ -111,18 +113,7 @@ function EditGroupForm({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="edit-group-meetup" className="block text-sm font-medium text-slate-200">
-          Meetup time <span className="text-slate-500">(optional, your local time)</span>
-        </label>
-        <input
-          id="edit-group-meetup"
-          type="datetime-local"
-          value={meetupLocal}
-          onChange={(event) => setMeetupLocal(event.target.value)}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/30 sm:max-w-xs"
-        />
-      </div>
+      <MeetupTimeInput idPrefix="edit-group-meetup" value={meetupLocal} onChange={setMeetupLocal} />
 
       <div className="flex flex-wrap gap-2">
         <button
@@ -205,6 +196,7 @@ function DeleteDialog({
 function GroupDetailView({ detail }: { detail: GroupDetail }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [group, setGroup] = useState<GroupSummary>(detail.group);
   const [members, setMembers] = useState<GroupMember[]>(detail.members);
   const [membershipPending, setMembershipPending] = useState(false);
@@ -216,6 +208,18 @@ function GroupDetailView({ detail }: { detail: GroupDetail }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const isOwner = user?.id === group.owner_id;
+  const activeTab =
+    group.is_member && searchParams.get('tab') === 'chat' ? 'chat' : 'details';
+
+  function selectTab(tab: 'details' | 'chat') {
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'chat') {
+      next.set('tab', 'chat');
+    } else {
+      next.delete('tab');
+    }
+    setSearchParams(next, { replace: true });
+  }
 
   async function handleToggleMembership() {
     if (!user || membershipPending || isOwner) {
@@ -295,6 +299,7 @@ function GroupDetailView({ detail }: { detail: GroupDetail }) {
                   onClick={() => {
                     setStatus(null);
                     setEditing((current) => !current);
+                    selectTab('details');
                   }}
                   className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500"
                 >
@@ -354,6 +359,43 @@ function GroupDetailView({ detail }: { detail: GroupDetail }) {
         </dl>
       </div>
 
+      {group.is_member && (
+        <div
+          role="tablist"
+          aria-label="Group sections"
+          className="flex gap-1 border-b border-slate-800"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'details'}
+            onClick={() => selectTab('details')}
+            className={[
+              'rounded-t-lg px-4 py-2 text-sm font-medium transition',
+              activeTab === 'details'
+                ? 'border-b-2 border-cyan-400 text-cyan-300'
+                : 'text-slate-400 hover:text-slate-200',
+            ].join(' ')}
+          >
+            Details
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'chat'}
+            onClick={() => selectTab('chat')}
+            className={[
+              'rounded-t-lg px-4 py-2 text-sm font-medium transition',
+              activeTab === 'chat'
+                ? 'border-b-2 border-cyan-400 text-cyan-300'
+                : 'text-slate-400 hover:text-slate-200',
+            ].join(' ')}
+          >
+            Chat
+          </button>
+        </div>
+      )}
+
       {editing && isOwner && (
         <EditGroupForm
           group={group}
@@ -377,49 +419,55 @@ function GroupDetailView({ detail }: { detail: GroupDetail }) {
 
       {membershipError && <ErrorNotice message={membershipError} />}
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="text-lg font-semibold text-slate-100">Members</h2>
-        <ul className="mt-3 space-y-2 text-sm">
-          {members.map((member) => (
-            <li key={member.id} className="flex items-center justify-between gap-3">
-              <Link
-                to={`/crew/${member.id}`}
-                className="font-medium text-cyan-300 hover:text-cyan-200"
-              >
-                {member.name}
-              </Link>
-              <span className="text-slate-500">{member.vessel ?? 'Vessel not set'}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {activeTab === 'details' ? (
+        <>
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <h2 className="text-lg font-semibold text-slate-100">Members</h2>
+            <ul className="mt-3 space-y-2 text-sm">
+              {members.map((member) => (
+                <li key={member.id} className="flex items-center justify-between gap-3">
+                  <Link
+                    to={`/crew/${member.id}`}
+                    className="font-medium text-cyan-300 hover:text-cyan-200"
+                  >
+                    {member.name}
+                  </Link>
+                  <span className="text-slate-500">{member.vessel ?? 'Vessel not set'}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="text-lg font-semibold text-slate-100">Planned places</h2>
-        {detail.places.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-400">
-            No places planned yet. Add some from the{' '}
-            <Link to="/map" className="font-medium text-cyan-300 hover:text-cyan-200">
-              map
-            </Link>
-            .
-          </p>
-        ) : (
-          <ul className="mt-3 space-y-2 text-sm">
-            {detail.places.map((place) => (
-              <li key={place.id} className="flex items-center justify-between gap-3">
-                <Link
-                  to={`/places/${place.id}`}
-                  className="font-medium text-cyan-300 hover:text-cyan-200"
-                >
-                  {place.name}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <h2 className="text-lg font-semibold text-slate-100">Planned places</h2>
+            {detail.places.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-400">
+                No places planned yet. Add some from the{' '}
+                <Link to="/map" className="font-medium text-cyan-300 hover:text-cyan-200">
+                  map
                 </Link>
-                <span className="text-slate-500">{categoryLabel(place.category)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+                .
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2 text-sm">
+                {detail.places.map((place) => (
+                  <li key={place.id} className="flex items-center justify-between gap-3">
+                    <Link
+                      to={`/places/${place.id}`}
+                      className="font-medium text-cyan-300 hover:text-cyan-200"
+                    >
+                      {place.name}
+                    </Link>
+                    <span className="text-slate-500">{categoryLabel(place.category)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : (
+        <GroupChat groupId={group.id} />
+      )}
 
       {confirmingDelete && (
         <DeleteDialog

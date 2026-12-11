@@ -5,6 +5,7 @@ export interface AuthUser {
   email: string;
   name: string;
   vessel: string | null;
+  vesselMmsi: string | null;
   role: UserRole;
   nextPortId: number | null;
   createdAt: string;
@@ -27,6 +28,7 @@ export interface SignupInput {
 export interface UpdateMeInput {
   name?: string;
   vessel?: string | null;
+  vesselMmsi?: string | null;
   nextPortId?: number | null;
 }
 

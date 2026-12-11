@@ -6,6 +6,7 @@ export interface PublicUser {
   email: string;
   name: string;
   vessel: string | null;
+  vesselMmsi: string | null;
   role: UserRole;
   nextPortId: number | null;
   createdAt: Date;
@@ -21,10 +22,12 @@ export interface CreateUserInput {
 export interface UpdateUserInput {
   name?: string;
   vessel?: string | null;
+  vesselMmsi?: string | null;
   nextPortId?: number | null;
 }
 
-const USER_COLUMNS = 'id, email, password_hash, name, vessel, role, next_port_id, created_at';
+const USER_COLUMNS =
+  'id, email, password_hash, name, vessel, role, next_port_id, vessel_mmsi, override_destination_raw, created_at';
 
 export function toPublicUser(row: UserRow): PublicUser {
   return {
@@ -32,6 +35,7 @@ export function toPublicUser(row: UserRow): PublicUser {
     email: row.email,
     name: row.name,
     vessel: row.vessel,
+    vesselMmsi: row.vessel_mmsi,
     role: row.role,
     nextPortId: row.next_port_id,
     createdAt: row.created_at,
@@ -70,9 +74,19 @@ export async function updateUser(id: number, input: UpdateUserInput): Promise<Us
     values.push(input.vessel);
     assignments.push(`vessel = $${values.length}`);
   }
+  if (input.vesselMmsi !== undefined) {
+    values.push(input.vesselMmsi);
+    assignments.push(`vessel_mmsi = $${values.length}`);
+  }
   if (input.nextPortId !== undefined) {
     values.push(input.nextPortId);
     assignments.push(`next_port_id = $${values.length}`);
+    // Remember the AIS destination at override time so a later AIS change can clear it.
+    assignments.push(
+      input.nextPortId === null
+        ? 'override_destination_raw = NULL'
+        : 'override_destination_raw = (SELECT v.ais_destination_raw FROM vessels v WHERE v.mmsi = users.vessel_mmsi)',
+    );
   }
 
   if (assignments.length === 0) {

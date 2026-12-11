@@ -1,0 +1,25 @@
+name: AIS sync
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Sync vessel data from Open Waters AIS
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npm run ais:sync -w server

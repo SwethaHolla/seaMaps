@@ -11,6 +11,7 @@ interface AuthUserFixture {
   email: string;
   name: string;
   vessel: string | null;
+  vesselMmsi: string | null;
   role: 'crew' | 'admin';
   nextPortId: number | null;
   createdAt: string;
@@ -21,6 +22,7 @@ const DEMO_USER: AuthUserFixture = {
   email: 'demo@seamaps.app',
   name: 'Demo Crew',
   vessel: 'MV Horizon',
+  vesselMmsi: null,
   role: 'crew',
   nextPortId: null,
   createdAt: '2026-01-01T00:00:00.000Z',

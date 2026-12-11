@@ -14,6 +14,7 @@ const envSchema = z.object({
   GEMINI_MODEL: z.string().min(1),
   CLIENT_URL: z.string().url(),
   PORT: z.coerce.number().int().positive().default(4000),
+  DEMO_VESSEL_MMSIS: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

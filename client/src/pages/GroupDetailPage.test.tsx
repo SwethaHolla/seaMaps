@@ -212,9 +212,10 @@ describe('GroupDetailPage', () => {
     expect(nameInput).toHaveValue('Rotterdam Cafe Crawl');
     await user.clear(nameInput);
     await user.type(nameInput, 'Renamed Crawl');
-    fireEvent.change(screen.getByLabelText(/Meetup time/), {
-      target: { value: '2026-06-02T19:15' },
+    fireEvent.change(screen.getByLabelText('Date'), {
+      target: { value: '2026-06-02' },
     });
+    await user.selectOptions(screen.getByLabelText('Time'), '19:00');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(await screen.findByRole('heading', { name: 'Renamed Crawl' })).toBeInTheDocument();
@@ -226,7 +227,7 @@ describe('GroupDetailPage', () => {
     expect(patchCall).toBeDefined();
     const patchBody = JSON.parse(String(patchCall?.[1]?.body));
     expect(patchBody.name).toBe('Renamed Crawl');
-    expect(patchBody.meetupAt).toBe(new Date('2026-06-02T19:15').toISOString());
+    expect(patchBody.meetupAt).toBe(new Date('2026-06-02T19:00').toISOString());
 
     await user.click(screen.getByRole('button', { name: 'Delete group' }));
 

@@ -58,3 +58,23 @@ export function userMarkerIcon(): L.DivIcon {
     iconAnchor: [8, 8],
   });
 }
+
+export function shipMarkerIcon(heading: number | null = null): L.DivIcon {
+  const rotation = heading ?? 0;
+  return L.divIcon({
+    className: '',
+    html: `<span style="display:block;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:18px solid #34d399;transform:rotate(${rotation}deg);filter:drop-shadow(0 0 2px #0f172a);"></span>`,
+    iconSize: [16, 18],
+    iconAnchor: [8, 9],
+    popupAnchor: [0, -10],
+  });
+}
+
+export function arrowMarkerIcon(bearing: number): L.DivIcon {
+  return L.divIcon({
+    className: '',
+    html: `<svg width="20" height="20" viewBox="0 0 20 20" style="display:block;transform:rotate(${bearing}deg);filter:drop-shadow(0 0 2px #0f172a);"><path d="M10 1 L18 17 L10 13 L2 17 Z" fill="#34d399" stroke="#0f172a" stroke-width="1"/></svg>`,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}

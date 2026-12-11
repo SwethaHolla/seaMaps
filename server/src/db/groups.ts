@@ -26,6 +26,38 @@ export interface GroupMember {
   vessel: string | null;
 }
 
+export interface MyGroupLastMessage {
+  id: number;
+  senderName: string;
+  body: string;
+  createdAt: Date;
+}
+
+export interface MyGroup {
+  id: number;
+  name: string;
+  portName: string;
+  portTimezone: string;
+  meetupAt: Date | null;
+  memberCount: number;
+  unreadCount: number;
+  lastMessage: MyGroupLastMessage | null;
+}
+
+interface MyGroupRow {
+  id: number;
+  name: string;
+  portName: string;
+  portTimezone: string;
+  meetupAt: Date | null;
+  memberCount: number;
+  unreadCount: number;
+  lastMessageId: number | null;
+  lastMessageSenderName: string | null;
+  lastMessageBody: string | null;
+  lastMessageCreatedAt: Date | null;
+}
+
 const GROUP_COLUMNS = 'id, port_id, owner_id, name, description, meetup_at, created_at';
 
 const GROUP_SUMMARY_SELECT = `SELECT g.id, g.port_id, g.owner_id, g.name, g.description, g.meetup_at, g.created_at,
@@ -160,4 +192,57 @@ export async function addGroupPlace(groupId: number, placeId: number, addedBy: n
     'INSERT INTO group_places (group_id, place_id, added_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
     [groupId, placeId, addedBy],
   );
+}
+
+export async function listMyGroups(userId: number): Promise<MyGroup[]> {
+  // One query: membership rows drive the list, with lateral lookups for the last message.
+  const { rows } = await query<MyGroupRow>(
+    `SELECT g.id, g.name,
+            p.name AS "portName", p.timezone AS "portTimezone", g.meetup_at AS "meetupAt",
+            (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = g.id) AS "memberCount",
+            (
+              SELECT COUNT(*)::int
+              FROM messages m
+              WHERE m.group_id = g.id
+                AND m.sender_id <> $1
+                AND m.id > COALESCE(mine.last_read_message_id, 0)
+            ) AS "unreadCount",
+            lm.id::int AS "lastMessageId",
+            lm.sender_name AS "lastMessageSenderName",
+            lm.body AS "lastMessageBody",
+            lm.created_at AS "lastMessageCreatedAt"
+     FROM group_members mine
+     JOIN groups g ON g.id = mine.group_id
+     JOIN ports p ON p.id = g.port_id
+     LEFT JOIN LATERAL (
+       SELECT m.id, u.name AS sender_name, left(m.body, 80) AS body, m.created_at
+       FROM messages m
+       JOIN users u ON u.id = m.sender_id
+       WHERE m.group_id = g.id
+       ORDER BY m.id DESC
+       LIMIT 1
+     ) lm ON true
+     WHERE mine.user_id = $1
+     ORDER BY COALESCE(lm.created_at, g.created_at) DESC, g.id DESC`,
+    [userId],
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    portName: row.portName,
+    portTimezone: row.portTimezone,
+    meetupAt: row.meetupAt,
+    memberCount: row.memberCount,
+    unreadCount: row.unreadCount,
+    lastMessage:
+      row.lastMessageId === null
+        ? null
+        : {
+            id: row.lastMessageId,
+            senderName: row.lastMessageSenderName ?? '',
+            body: row.lastMessageBody ?? '',
+            createdAt: row.lastMessageCreatedAt as Date,
+          },
+  }));
 }

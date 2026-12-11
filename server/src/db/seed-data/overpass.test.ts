@@ -52,10 +52,16 @@ describe('buildOverpassQuery', () => {
     expect(query).toContain('node(around:3000,51.9494,4.1052)');
   });
 
-  it('includes all supported tag filters', () => {
-    expect(query).toContain('amenity"~"^(cafe|restaurant|fast_food|bar|pub)$"');
+  it('includes the tags still sourced from Overpass', () => {
+    expect(query).toContain('amenity"~"^(bar|pub)$"');
     expect(query).toContain('tourism"~"^(attraction|museum|viewpoint)$"');
     expect(query).toContain('shop"="supermarket"');
+  });
+
+  it('leaves restaurants and cafes to the LatLng API', () => {
+    expect(query).not.toContain('cafe');
+    expect(query).not.toContain('restaurant');
+    expect(query).not.toContain('fast_food');
   });
 });
 

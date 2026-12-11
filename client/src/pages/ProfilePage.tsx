@@ -9,7 +9,9 @@ export function ProfilePage() {
   const { user, updateMe } = useAuth();
   const [name, setName] = useState(user?.name ?? '');
   const [vessel, setVessel] = useState(user?.vessel ?? '');
+  const [vesselMmsi, setVesselMmsi] = useState(user?.vesselMmsi ?? '');
   const [nameError, setNameError] = useState<string | undefined>();
+  const [vesselMmsiError, setVesselMmsiError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -30,9 +32,20 @@ export function ProfilePage() {
     }
     setNameError(undefined);
 
+    const trimmedMmsi = vesselMmsi.trim();
+    if (trimmedMmsi && !/^[0-9]{9}$/.test(trimmedMmsi)) {
+      setVesselMmsiError('MMSI must be 9 digits');
+      return;
+    }
+    setVesselMmsiError(undefined);
+
     setSaving(true);
     try {
-      await updateMe({ name: trimmedName, vessel: vessel.trim() || null });
+      await updateMe({
+        name: trimmedName,
+        vessel: vessel.trim() || null,
+        vesselMmsi: trimmedMmsi || null,
+      });
       setSaved(true);
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : 'Could not save your profile.');
@@ -79,6 +92,19 @@ export function ProfilePage() {
             onChange={setVessel}
             optional
             autoComplete="organization"
+          />
+          <FormField
+            id="vesselMmsi"
+            label="MMSI"
+            value={vesselMmsi}
+            onChange={setVesselMmsi}
+            error={vesselMmsiError}
+            optional
+            hint={
+              <p className="text-xs text-slate-500">
+                The 9-digit MMSI lets SeaMaps follow your ship's AIS destination.
+              </p>
+            }
           />
 
           <button

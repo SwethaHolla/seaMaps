@@ -62,7 +62,7 @@ export function buildOverpassQuery(lat: number, lng: number): string {
   return [
     '[out:json][timeout:25];',
     '(',
-    `${around}["amenity"~"^(cafe|restaurant|fast_food|bar|pub)$"];`,
+    `${around}["amenity"~"^(bar|pub)$"];`,
     `${around}["tourism"~"^(attraction|museum|viewpoint)$"];`,
     `${around}["shop"="supermarket"];`,
     ');',

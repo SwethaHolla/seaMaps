@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './auth/AuthProvider';
 import { ChatProvider } from './chat/ChatProvider';
+import { MyGroupsProvider } from './mygroups/MyGroupsProvider';
 import 'leaflet/dist/leaflet.css';
 import './index.css';
 
@@ -12,7 +13,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <AuthProvider>
         <ChatProvider>
-          <App />
+          <MyGroupsProvider>
+            <App />
+          </MyGroupsProvider>
         </ChatProvider>
       </AuthProvider>
     </BrowserRouter>

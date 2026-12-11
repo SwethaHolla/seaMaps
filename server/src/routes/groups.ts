@@ -14,10 +14,18 @@ import {
   removeMember,
   updateGroup,
 } from '../db/groups';
+import {
+  createMessage,
+  listGroupMessages,
+  listMessageReaders,
+  markGroupRead,
+  messageBelongsToGroup,
+} from '../db/messages';
 import { findPlaceById } from '../db/places';
 import { portExists } from '../db/ports';
 import { asyncHandler } from '../lib/async-handler';
 import { sendValidationError } from '../lib/validation';
+import { messageRateLimit } from '../middleware/message-rate-limit';
 import { requireAuth } from '../middleware/require-auth';
 
 export const groupsRouter = Router();
@@ -50,6 +58,18 @@ const updateGroupSchema = z
   );
 
 const addPlaceSchema = z.object({ placeId: z.coerce.number().int().positive() });
+
+const messagesQuerySchema = z.object({
+  after: z.coerce.number().int().positive().optional(),
+  before: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().positive().max(100).default(50),
+});
+
+const messageBodySchema = z.object({
+  body: z.string().trim().min(1, 'Message is required').max(1000),
+});
+
+const markReadSchema = z.object({ lastMessageId: z.coerce.number().int().positive() });
 
 groupsRouter.get(
   '/',
@@ -252,6 +272,108 @@ groupsRouter.post(
     }
 
     await addGroupPlace(groupId, place.id, req.user!.id);
+    res.status(204).end();
+  }),
+);
+
+groupsRouter.get(
+  '/:id/messages',
+  asyncHandler(async (req, res) => {
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      sendValidationError(res, params.error);
+      return;
+    }
+    const query = messagesQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      sendValidationError(res, query.error);
+      return;
+    }
+
+    const groupId = params.data.id;
+    const group = await findGroupById(groupId);
+    if (!group) {
+      res.status(404).json({ error: 'Group not found' });
+      return;
+    }
+    if (!(await isMember(groupId, req.user!.id))) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const [{ messages, hasMore }, readers] = await Promise.all([
+      listGroupMessages(groupId, query.data),
+      listMessageReaders(groupId),
+    ]);
+    res.json({ messages, readers, hasMore });
+  }),
+);
+
+groupsRouter.post(
+  '/:id/messages',
+  messageRateLimit,
+  asyncHandler(async (req, res) => {
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      sendValidationError(res, params.error);
+      return;
+    }
+    const body = messageBodySchema.safeParse(req.body);
+    if (!body.success) {
+      sendValidationError(res, body.error);
+      return;
+    }
+
+    const groupId = params.data.id;
+    const group = await findGroupById(groupId);
+    if (!group) {
+      res.status(404).json({ error: 'Group not found' });
+      return;
+    }
+    if (!(await isMember(groupId, req.user!.id))) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const message = await createMessage(groupId, req.user!.id, body.data.body);
+    res.status(201).json({ message });
+  }),
+);
+
+groupsRouter.post(
+  '/:id/read',
+  asyncHandler(async (req, res) => {
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      sendValidationError(res, params.error);
+      return;
+    }
+    const body = markReadSchema.safeParse(req.body);
+    if (!body.success) {
+      sendValidationError(res, body.error);
+      return;
+    }
+
+    const groupId = params.data.id;
+    const group = await findGroupById(groupId);
+    if (!group) {
+      res.status(404).json({ error: 'Group not found' });
+      return;
+    }
+    if (!(await isMember(groupId, req.user!.id))) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    if (!(await messageBelongsToGroup(body.data.lastMessageId, groupId))) {
+      res.status(400).json({
+        error: 'Invalid input',
+        fields: { lastMessageId: ['Message does not belong to this group'] },
+      });
+      return;
+    }
+
+    await markGroupRead(groupId, req.user!.id, body.data.lastMessageId);
     res.status(204).end();
   }),
 );

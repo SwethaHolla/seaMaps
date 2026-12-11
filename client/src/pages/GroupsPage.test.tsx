@@ -89,9 +89,10 @@ describe('GroupsPage', () => {
 
     await user.type(screen.getByLabelText('Name'), 'Dock Walk');
     await user.type(screen.getByLabelText(/Description/), 'Evening walk');
-    fireEvent.change(screen.getByLabelText(/Meetup time/), {
-      target: { value: '2026-06-01T18:30' },
+    fireEvent.change(screen.getByLabelText('Date'), {
+      target: { value: '2026-06-01' },
     });
+    await user.selectOptions(screen.getByLabelText('Time'), '18:00');
     await user.click(screen.getByRole('button', { name: 'Create group' }));
 
     expect(await screen.findByRole('link', { name: 'Dock Walk' })).toBeInTheDocument();
@@ -104,7 +105,7 @@ describe('GroupsPage', () => {
       portId: 1,
       name: 'Dock Walk',
       description: 'Evening walk',
-      meetupAt: new Date('2026-06-01T18:30').toISOString(),
+      meetupAt: new Date('2026-06-01T18:00').toISOString(),
     });
   });
 

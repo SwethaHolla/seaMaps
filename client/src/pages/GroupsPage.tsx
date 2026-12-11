@@ -7,6 +7,7 @@ import type { GroupSummary } from '../api/types';
 import { useAuth } from '../auth/context';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { FormField } from '../components/FormField';
+import { MeetupTimeInput } from '../components/MeetupTimeInput';
 import { Skeleton } from '../components/Skeleton';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { dateTimeLocalToIso, formatLocalDateTime } from '../lib/datetime';
@@ -172,18 +173,7 @@ function CreateGroupForm({
           />
         </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="group-meetup" className="block text-sm font-medium text-slate-200">
-            Meetup time <span className="text-slate-500">(optional, your local time)</span>
-          </label>
-          <input
-            id="group-meetup"
-            type="datetime-local"
-            value={meetupLocal}
-            onChange={(event) => setMeetupLocal(event.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/30 sm:max-w-xs"
-          />
-        </div>
+        <MeetupTimeInput idPrefix="group-meetup" value={meetupLocal} onChange={setMeetupLocal} />
 
         <button
           type="submit"

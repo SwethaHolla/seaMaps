@@ -31,8 +31,47 @@ describe('ProfilePage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(updateMe).toHaveBeenCalledWith({ name: 'New Name', vessel: 'New Vessel' });
+    expect(updateMe).toHaveBeenCalledWith({
+      name: 'New Name',
+      vessel: 'New Vessel',
+      vesselMmsi: null,
+    });
     expect(await screen.findByText('Profile updated.')).toBeInTheDocument();
+  });
+
+  it('saves the vessel MMSI', async () => {
+    const user = userEvent.setup();
+    const updateMe = vi.fn(async () => makeUser({ vesselMmsi: '123456789' }));
+
+    renderWithAuth(<ProfilePage />, {
+      user: makeUser({ name: 'Old Name' }),
+      value: { updateMe },
+    });
+
+    await user.type(screen.getByLabelText(/MMSI/), '123456789');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(updateMe).toHaveBeenCalledWith({
+      name: 'Old Name',
+      vessel: 'MV Horizon',
+      vesselMmsi: '123456789',
+    });
+  });
+
+  it('rejects an MMSI that is not nine digits', async () => {
+    const user = userEvent.setup();
+    const updateMe = vi.fn(async () => makeUser());
+
+    renderWithAuth(<ProfilePage />, {
+      user: makeUser({ name: 'Old Name' }),
+      value: { updateMe },
+    });
+
+    await user.type(screen.getByLabelText(/MMSI/), '12345');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(screen.getByText('MMSI must be 9 digits')).toBeInTheDocument();
+    expect(updateMe).not.toHaveBeenCalled();
   });
 
   it('validates that the name is not empty', async () => {

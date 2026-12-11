@@ -1,17 +1,22 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/context';
 import { ChatPanel } from '../chat/ChatPanel';
+import { formatUnreadBadge } from '../lib/unread';
+import { UpcomingMeetups } from '../meetups/UpcomingMeetups';
+import { useMyGroups } from '../mygroups/context';
 
 interface NavItem {
   to: string;
   label: string;
   end?: boolean;
+  unread?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Home', end: true },
   { to: '/map', label: 'Map' },
   { to: '/groups', label: 'Groups' },
+  { to: '/my-groups', label: 'My Groups', unread: true },
   { to: '/profile', label: 'Profile' },
 ];
 
@@ -29,6 +34,8 @@ const mobileLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function AppLayout() {
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const { totalUnread } = useMyGroups();
+  const unreadBadge = formatUnreadBadge(totalUnread);
 
   async function handleLogout() {
     await logout().catch(() => undefined);
@@ -47,6 +54,14 @@ export function AppLayout() {
             {NAV_ITEMS.map((item) => (
               <NavLink key={item.to} to={item.to} end={item.end} className={desktopLinkClass}>
                 {item.label}
+                {item.unread && unreadBadge && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-1 rounded-full bg-cyan-400 px-1.5 py-0.5 text-xs font-semibold text-slate-950"
+                  >
+                    {unreadBadge}
+                  </span>
+                )}
               </NavLink>
             ))}
           </nav>
@@ -66,7 +81,10 @@ export function AppLayout() {
           <Outlet />
         </main>
 
-        <ChatPanel />
+        <div className="contents sm:flex sm:w-80 sm:shrink-0 sm:flex-col sm:gap-4">
+          <UpcomingMeetups />
+          <ChatPanel />
+        </div>
       </div>
 
       <nav
@@ -76,7 +94,15 @@ export function AppLayout() {
         <div className="flex items-center justify-around px-2 py-2">
           {NAV_ITEMS.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={mobileLinkClass}>
-              {item.label}
+              <span>{item.label}</span>
+              {item.unread && unreadBadge && (
+                <span
+                  aria-hidden="true"
+                  className="rounded-full bg-cyan-400 px-1.5 text-[10px] font-semibold text-slate-950"
+                >
+                  {unreadBadge}
+                </span>
+              )}
             </NavLink>
           ))}
           <button
