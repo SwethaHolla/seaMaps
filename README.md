@@ -2,7 +2,7 @@
 
 SeaMaps helps ship crew plan shore leave. A crew member sets their next docking port, then sees cafes, restaurants and things to do around both the port and the nearby city on a map, checks the ship's AIS position and nearby vessels, and creates or joins groups so the crew can visit places together.
 
-**Live demo:** _https://seamaps-six.vercel.app_ (set this to your final Vercel URL)
+**Live demo:** _https://seamaps-six.vercel.app_
 
 **Demo login:** `demo@seamaps.app` / `seamaps123` (set by `DEMO_PASSWORD` when seeding)
 
