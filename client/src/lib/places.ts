@@ -23,6 +23,11 @@ export function categoryLabel(category: string): string {
   return category.charAt(0).toUpperCase() + category.slice(1);
 }
 
+// Opens Google Maps at the place's coordinates so the crew can read reviews and directions.
+export function googleMapsUrl(place: { lat: number; lng: number }): string {
+  return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`;
+}
+
 export function groupPlacesByCategory(places: Place[]): PlaceCategoryGroup[] {
   const groups = new Map<string, Place[]>();
   for (const place of places) {

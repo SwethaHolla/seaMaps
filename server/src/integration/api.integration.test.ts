@@ -48,7 +48,7 @@ function sessionCookie(res: request.Response): string {
 
 async function truncateAll(): Promise<void> {
   await query(
-    'TRUNCATE TABLE messages, group_places, group_members, groups, places, users, ports, vessels, port_aliases RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE messages, group_places, group_members, groups, places, users, ports, vessels, port_aliases, port_vessels RESTART IDENTITY CASCADE',
   );
 }
 

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { buildSystemInstruction, renderReply } from '../ai/chat';
 import { generateReply } from '../ai/gemini';
+import { config } from '../config';
 import { findNextPort, listChatPlaces } from '../db/chat';
 import { asyncHandler } from '../lib/async-handler';
 import { sendValidationError } from '../lib/validation';
@@ -43,6 +44,11 @@ const UNAVAILABLE = 'Assistant unavailable, try again later';
 chatRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    if (!config.ASSISTANT_ENABLED) {
+      res.status(503).json({ error: UNAVAILABLE });
+      return;
+    }
+
     const parsed = chatRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       sendValidationError(res, parsed.error);

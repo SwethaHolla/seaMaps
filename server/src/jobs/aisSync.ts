@@ -4,6 +4,7 @@ import type { AliasMap } from '../ais/matchDestination';
 import { fetchOpenWatersVessels, parseOpenWatersResponse } from '../ais/openWaters';
 import type { ShipPosition, VesselReport } from '../ais/openWaters';
 import { sslForConnection } from '../db/connection';
+import { persistPortSnapshot, runPortVesselSync } from './portVessels';
 
 export type { ShipPosition, VesselReport } from '../ais/openWaters';
 
@@ -148,25 +149,40 @@ export async function main(): Promise<void> {
     const { rows } = await pool.query<{ mmsi: string }>('SELECT mmsi FROM vessels ORDER BY mmsi');
     const mmsis = rows.map((row) => row.mmsi);
 
-    if (mmsis.length === 0) {
-      console.log('No vessel MMSIs configured; nothing to sync.');
+    if (mmsis.length > 0) {
+      const aliasRows = await pool.query<{ alias: string; port_id: number }>(
+        'SELECT alias, port_id FROM port_aliases',
+      );
+      const aliases: AliasMap = new Map();
+      for (const row of aliasRows.rows) {
+        aliases.set(normalizeDestination(row.alias), row.port_id);
+      }
+
+      await runAisSync({
+        mmsis,
+        aliases,
+        userAgent: process.env.AIS_USER_AGENT,
+        onReport: (report) => persistReport(pool, report),
+        onPosition: (position) => persistPosition(pool, position),
+        log: (message) => console.log(message),
+      });
+    } else {
+      console.log('No tracked vessel MMSIs configured.');
+    }
+
+    const portRows = await pool.query<{ id: number; lat: number; lng: number }>(
+      'SELECT id, lat, lng FROM ports ORDER BY id',
+    );
+
+    if (portRows.rows.length === 0) {
+      console.log('No ports configured; skipped the port AIS snapshot.');
       return;
     }
 
-    const aliasRows = await pool.query<{ alias: string; port_id: number }>(
-      'SELECT alias, port_id FROM port_aliases',
-    );
-    const aliases: AliasMap = new Map();
-    for (const row of aliasRows.rows) {
-      aliases.set(normalizeDestination(row.alias), row.port_id);
-    }
-
-    await runAisSync({
-      mmsis,
-      aliases,
+    await runPortVesselSync({
+      ports: portRows.rows,
       userAgent: process.env.AIS_USER_AGENT,
-      onReport: (report) => persistReport(pool, report),
-      onPosition: (position) => persistPosition(pool, position),
+      onSnapshot: (portId, vessels) => persistPortSnapshot(pool, portId, vessels),
       log: (message) => console.log(message),
     });
   } finally {

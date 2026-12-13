@@ -63,9 +63,20 @@ export function shipMarkerIcon(heading: number | null = null): L.DivIcon {
   const rotation = heading ?? 0;
   return L.divIcon({
     className: '',
-    html: `<span style="display:block;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:18px solid #34d399;transform:rotate(${rotation}deg);filter:drop-shadow(0 0 2px #0f172a);"></span>`,
+    html: `<span style="display:block;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:18px solid #ef4444;transform:rotate(${rotation}deg);filter:drop-shadow(0 0 2px #0f172a);"></span>`,
     iconSize: [16, 18],
     iconAnchor: [8, 9],
     popupAnchor: [0, -10],
+  });
+}
+
+export function vesselMarkerIcon(heading: number | null = null): L.DivIcon {
+  const rotation = heading ?? 0;
+  return L.divIcon({
+    className: '',
+    html: `<span style="display:block;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:13px solid #22d3ee;transform:rotate(${rotation}deg);filter:drop-shadow(0 0 2px #0f172a);"></span>`,
+    iconSize: [12, 13],
+    iconAnchor: [6, 6.5],
+    popupAnchor: [0, -8],
   });
 }

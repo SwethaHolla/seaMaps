@@ -1,4 +1,5 @@
 import { query } from './pool';
+import type { SeedPlace } from './seed-data/overpass';
 import type { PlaceRow } from './types';
 
 export interface PlaceWithDistance extends PlaceRow {
@@ -63,4 +64,32 @@ export async function findPlaceById(id: number): Promise<PlaceRow | null> {
     [id],
   );
   return rows[0] ?? null;
+}
+
+export async function upsertPlaces(portId: number, places: SeedPlace[]): Promise<void> {
+  for (const place of places) {
+    await query(
+      `INSERT INTO places (osm_id, port_id, name, category, lat, lng, address, opening_hours, fetched_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+       ON CONFLICT (osm_id) DO UPDATE SET
+         port_id = EXCLUDED.port_id,
+         name = EXCLUDED.name,
+         category = EXCLUDED.category,
+         lat = EXCLUDED.lat,
+         lng = EXCLUDED.lng,
+         address = EXCLUDED.address,
+         opening_hours = EXCLUDED.opening_hours,
+         fetched_at = now()`,
+      [
+        place.osmId,
+        portId,
+        place.name,
+        place.category,
+        place.lat,
+        place.lng,
+        place.address,
+        place.openingHours,
+      ],
+    );
+  }
 }

@@ -1,10 +1,9 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError } from '../api/client';
 import { getGroups, getPlaces, getPorts } from '../api/resources';
-import type { GroupSummary, MyGroup, Place } from '../api/types';
+import type { GroupSummary, MyGroup, Place, Port } from '../api/types';
 import { useAuth } from '../auth/context';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { PortPicker } from '../components/PortPicker';
 import { Skeleton } from '../components/Skeleton';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { groupPlacesByCategory } from '../lib/places';
@@ -197,29 +196,14 @@ function GroupsSection({ portId }: { portId: number }) {
 export function HomePage() {
   const { user, updateMe } = useAuth();
   const ports = useAsyncData(() => getPorts(), []);
-  const [savingPort, setSavingPort] = useState(false);
-  const [portError, setPortError] = useState<string | null>(null);
 
   const nextPortId = user?.nextPortId ?? null;
   const portList =
     ports.status === 'success' ? [...ports.data].sort((a, b) => a.name.localeCompare(b.name)) : [];
   const nextPort = nextPortId === null ? undefined : portList.find((port) => port.id === nextPortId);
 
-  async function handlePortChange(value: string) {
-    setPortError(null);
-    const portId = Number(value);
-    if (!Number.isInteger(portId) || portId <= 0) {
-      return;
-    }
-
-    setSavingPort(true);
-    try {
-      await updateMe({ nextPortId: portId });
-    } catch (err) {
-      setPortError(err instanceof ApiError ? err.message : 'Could not update your next port.');
-    } finally {
-      setSavingPort(false);
-    }
+  async function handleSelectPort(port: Port) {
+    await updateMe({ nextPortId: port.id });
   }
 
   return (
@@ -262,31 +246,12 @@ export function HomePage() {
               </p>
             )}
 
-            <div className="space-y-1.5">
-              <label htmlFor="next-port" className="block text-sm font-medium text-slate-200">
-                Next port
-              </label>
-              <select
-                id="next-port"
-                value={nextPortId ?? ''}
-                onChange={(event) => handlePortChange(event.target.value)}
-                disabled={savingPort}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/30"
-              >
-                <option value="">Select a port…</option>
-                {portList.map((port) => (
-                  <option key={port.id} value={port.id}>
-                    {port.name}, {port.country}
-                  </option>
-                ))}
-              </select>
-              {savingPort && (
-                <p role="status" className="text-xs text-slate-400">
-                  Saving…
-                </p>
-              )}
-              {portError && <ErrorNotice message={portError} />}
-            </div>
+            <PortPicker
+              ports={portList}
+              currentPortId={nextPortId}
+              onSelect={handleSelectPort}
+              submitLabel="Set next port"
+            />
           </div>
         )}
       </section>

@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://seamaps-api.onrender.com/api/:path*"
+      "destination": "https://server-navy-ten-72.vercel.app/api/:path*"
     },
     {
       "source": "/((?!api/).*)",

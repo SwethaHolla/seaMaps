@@ -13,7 +13,8 @@ SeaMaps helps ship crew plan shore leave. A crew member sets their next docking 
 
 ## Data model
 users(id, email unique, password_hash, name, vessel, role crew|admin, next_port_id nullable, created_at)
-ports(id, name, country, lat, lng)
+ports(id, name, country, lat, lng, timezone)
+port_vessels(port_id, mmsi, name, destination, eta, lat, lng, sog, cog, heading, seen_at) primary key (port_id, mmsi)
 places(id, osm_id unique, port_id, name, category, lat, lng, address, opening_hours, fetched_at)
 groups(id, port_id, owner_id, name, description, meetup_at, created_at)
 group_members(group_id, user_id, joined_at) primary key (group_id, user_id)
@@ -21,14 +22,16 @@ group_places(group_id, place_id, added_by) primary key (group_id, place_id)
 
 ## Ports and next port
 - Ports are a fixed list of 10, hard-coded with coordinates in server/src/db/seed-data/ports.ts and inserted by the seed script: Rotterdam, Singapore, Hamburg, Antwerp, Shanghai, Jebel Ali, Los Angeles, Piraeus, Mumbai, Santos. No external ports API.
-- next_port_id is null after signup. The user picks it from a dropdown of these ports; the client saves it with PATCH /api/me { nextPortId }. Pages that need a port show an empty state until one is set.
+- next_port_id is null after signup. The user types a port name into the shared PortPicker on Home or Map; suggestions come from the fixed 10-port list and unknown names are rejected. The client saves the matching port id with PATCH /api/me { nextPortId }. Changing the port refreshes that port's places, nearby vessels and ship data. Pages that need a port show an empty state until one is set.
 
-## Places (OpenStreetMap via Overpass and LatLng)
-- Places are loaded only by the seed script (npm run db:seed), never at request time and never by cron.
-- Bars, attractions and supermarkets come from one Overpass request per port: nodes within 3 km, 25 s timeout, 2 s pause between ports, retry once on 429/504, descriptive User-Agent with a contact email.
-- Restaurants and cafes come from the LatLng Free Places API using the server key in LATLNG_API_KEY: GET https://api.latlng.work/v1/places/nearby with lat, lon, radius 3000, category restaurant|cafe and limit 100, one request per category per port. Use the returned OSM id as osm_id; address and opening hours stay null.
-- Upsert on osm_id. A port's places are refetched only if its newest fetched_at is older than 7 days, so re-running the seed is cheap.
-- API requests read places from Postgres only.
+## Places (OpenStreetMap via Overpass, LatLng and Google Places)
+- Places are loaded by the seed script (npm run db:seed) and by an on-demand refresh; never by cron and never at read time.
+- Each port is searched around two points: its berth coordinate and the nearby city centre (cityLat/cityLng in seed-data/ports.ts). searchPointsForPort drops the city point when it is within 1 km of the berth.
+- Bars, attractions and supermarkets come from one Overpass request per search point: nodes within 3 km, 60 s timeout, retry once on 429/504, descriptive User-Agent with a contact email.
+- Cafes come from the LatLng Free Places API using the server key in LATLNG_API_KEY: GET https://api.latlng.work/v1/places/nearby with lat, lon, radius 3000, category cafe and limit 100, one request per search point. Use the returned OSM id as osm_id; address and opening hours stay null.
+- Restaurants come from Google Places API (New) using GOOGLE_PLACES_API_KEY: POST https://places.googleapis.com/v1/places:searchNearby with includedTypes ["restaurant"], a 3 km circle and maxResultCount 20, plus the X-Goog-FieldMask places.id,places.displayName,places.location,places.formattedAddress. Store the Google place id as osm_id (text), formattedAddress as address. When the Google key is missing or the call fails, fall back to LatLng restaurants. Requires "Places API (New)" enabled for the key.
+- Upsert on osm_id. The seed refetches a port's places only if its newest fetched_at is older than 7 days. POST /api/places/refresh { portId } (10 per user per hour) refetches cafes and restaurants for the port and city points on demand and returns up to 200 places; 503 when LATLNG_API_KEY is not set.
+- API requests read places from Postgres only. The client links each place to Google Maps via a coordinate search URL so crew can read reviews and directions.
 
 ## Auth
 - Passwords: 8–72 characters (72 is bcrypt's limit), at least one letter and one number; not equal to the email. Hash with bcrypt cost 12.
@@ -44,6 +47,7 @@ group_places(group_id, place_id, added_by) primary key (group_id, place_id)
 - Response (validated with Zod before sending): { reply: string, places: { id: number, name: string, category: string }[] }. places holds only places that exist in the database and were referenced in the reply as [#n].
 - Errors: 400 invalid input, 429 rate limit, 503 { error: 'Assistant unavailable, try again later' } on any Gemini or quota failure.
 - The Gemini key is used only on the server; the model name comes from GEMINI_MODEL. The AI may only recommend places from the list the server gives it. Message content is never logged.
+- The assistant is currently paused: ASSISTANT_ENABLED defaults to false, so POST /api/chat returns 503 and the chat panel is not mounted. Set ASSISTANT_ENABLED=true to re-enable the code path.
 
 ## Environment variables
 server/.env.example:
@@ -57,6 +61,8 @@ CLIENT_URL=http://localhost:5173
 PORT=4000
 DEMO_PASSWORD=
 LATLNG_API_KEY=      # LatLng server key, used only by the seed script
+GOOGLE_PLACES_API_KEY=   # optional; Google Places API (New) restaurants
+ASSISTANT_ENABLED=false  # set true to re-enable POST /api/chat
 client/.env.example:
 VITE_API_URL=http://localhost:4000
 The server validates these at startup with Zod and exits with a clear message if one is missing.
@@ -100,9 +106,19 @@ Server work:
 - migrations/003_ais.sql for the tables and columns above. The seed inserts a port alias set (port name uppercase plus UN/LOCODE: Rotterdam NLRTM, Singapore SGSIN, Hamburg DEHAM, Antwerp BEANR, Shanghai CNSHA, Jebel Ali AEJEA, Los Angeles USLAX, Piraeus GRPIR, Mumbai INBOM and INNSA, Santos BRSSZ) and vessels for DEMO_VESSEL_MMSIS, linked to the demo users.
 - src/ais/matchDestination.ts: normalise (uppercase, trim, strip punctuation), exact alias match, multi-leg values like 'RTM>HAM' or 'NLRTM-DEHAM' use the first leg, return the port id or null.
 - src/ais/parseEta.ts: AIS ETA month/day/hour/minute in UTC; values 0, 24 and 60 mean not available; assume the current year, and use next year when the date is more than 30 days in the past; return null when not available or invalid.
-- src/jobs/aisSync.ts (npm run ais:sync -w server): load all vessel MMSIs and exit 0 when there are none; request Open Waters in batches of up to 10 MMSIs with a descriptive User-Agent; upsert name, raw destination, parsed ETA, matched port and ais_updated_at from the vessel's `seen` time, and store the latest lat/lng/sog/cog/heading in position_updated_at from the same `seen` time; no websocket and no listen window. Log only counts. The job reads DATABASE_URL and AIS_USER_AGENT from the environment directly and does not import the web server config.
+- src/jobs/aisSync.ts (npm run ais:sync -w server): load all vessel MMSIs; when there are none, skip the tracked-vessel pass but still run the port snapshots; request Open Waters in batches of up to 10 MMSIs with a descriptive User-Agent; upsert name, raw destination, parsed ETA, matched port and ais_updated_at from the vessel's `seen` time, and store the latest lat/lng/sog/cog/heading in position_updated_at from the same `seen` time; no websocket and no listen window. Log only counts. The job reads DATABASE_URL and AIS_USER_AGENT from the environment directly and does not import the web server config.
 - .github/workflows/ais-sync.yml: schedule '*/30 * * * *' plus workflow_dispatch; Node 20; npm ci; npm run ais:sync -w server; secret DATABASE_URL only; timeout-minutes 12.
 - No new dependencies. Env vars: AIS_USER_AGENT (names the app, version and contact, required by the Open Waters User-Agent policy), DEMO_VESSEL_MMSIS (comma-separated). No AIS API key is needed.
 - Open Waters GeoJSON field names: feature.geometry.coordinates is [lng, lat]; feature.properties carries mmsi, name, destination, eta ('MM-DD HH:MM' UTC or 'MM-DD'), sog, cog, optional heading, and seen (RFC 3339). Do not guess them.
-- GET /api/me/ship returns { ship: { mmsi, name, lat, lng, sog, cog, heading, updatedAt } | null } for the crew member's linked vessel, or null before the first position report. The map page draws a dashed line from the port to the ship's last known position, shows one ship marker that moves when a new position arrives, fits the initial view to both the port and the ship, and offers a "Show ship" recenter action. Migration 004_ship_positions.sql adds the position columns.
+- GET /api/me/ship returns { ship: { mmsi, name, lat, lng, sog, cog, heading, updatedAt } | null } for the crew member's linked vessel, or null before the first position report. The map page draws a dashed line from the port to the ship's last known position, shows one ship marker that moves when a new position arrives, fits the initial view to both the port and the ship, and offers a "Center on ship" recenter action. Migration 004_ship_positions.sql adds the position columns.
 - Jest: matchDestination (code, name, multi-leg, junk, blank), parseEta (normal, not available, December to January rollover), and openWaters/aisSync against a mocked fetch (parse position, static data, ETA string, missing geometry, invalid coordinates, MMSI batching, User-Agent).
+
+## Phase 4: vessels near ports and MMSI lookup
+- The same scheduled AIS job also snapshots vessels near each of the 10 fixed ports. For each port it requests Open Waters once with `GET https://ais.openwaters.io/v1/vessels?bbox=minLat,minLon,maxLat,maxLon&kind=vessel`, where the box is about 15 km around the port, and replaces that port's rows in port_vessels. No request-time Open Waters calls.
+- migration 005_port_vessels.sql adds port_vessels; a failed port snapshot leaves the previous rows in place and does not fail the other ports.
+- GET /api/ports/:id/vessels returns { vessels: [{ mmsi, name, lat, lng, sog, cog, heading, updatedAt }] } for the port snapshot, newest seen first.
+- GET /api/vessels/:mmsi (9 digits) returns { ship } from the newest position in vessels or port_vessels, or { ship: null }. It never changes the profile.
+- GET /api/me/ship falls back to the port_vessels position for the user's MMSI when the tracked vessel has no position yet.
+- The map page shows nearby ships for the current port as small markers. It uses the same typed PortPicker so the user can change the next port from the map, including when no port is set. The MMSI box is always visible, prefilled with the signed-in user's MMSI, and lets the user view any 9-digit MMSI without saving it. Clicking a nearby ship fills the box and focuses that ship.
+- Show Open Waters AIS attribution wherever those positions are displayed.
+- Supertest: unauthenticated 401, invalid port/MMSI 400, unknown port 404, and valid port-vessel and MMSI responses. Vitest: MMSI validation, viewing a different MMSI, and selecting a nearby marker.

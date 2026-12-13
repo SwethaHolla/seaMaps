@@ -41,6 +41,13 @@ export interface OpenWatersFetchOptions {
   userAgent?: string;
 }
 
+export interface BoundingBox {
+  minLat: number;
+  minLon: number;
+  maxLat: number;
+  maxLon: number;
+}
+
 export interface OpenWatersResult {
   reports: VesselReport[];
   positions: ShipPosition[];
@@ -214,6 +221,38 @@ export async function fetchOpenWatersVessels(
   }
 
   return payloads;
+}
+
+export function boundingBoxAround(lat: number, lng: number, radiusKm: number): BoundingBox {
+  const latDelta = radiusKm / 110.574;
+  const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+  const lngDelta = radiusKm / (111.32 * cosLat);
+
+  return {
+    minLat: clamp(lat - latDelta, -90, 90),
+    minLon: clamp(lng - lngDelta, -180, 180),
+    maxLat: clamp(lat + latDelta, -90, 90),
+    maxLon: clamp(lng + lngDelta, -180, 180),
+  };
+}
+
+export async function fetchOpenWatersArea(
+  bbox: BoundingBox,
+  options: OpenWatersFetchOptions = {},
+): Promise<unknown> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = options.url ?? OPEN_WATERS_URL;
+  const userAgent = options.userAgent ?? DEFAULT_AIS_USER_AGENT;
+  const query = [
+    `bbox=${bbox.minLat},${bbox.minLon},${bbox.maxLat},${bbox.maxLon}`,
+    'kind=vessel',
+  ].join('&');
+
+  return requestJson(fetchFn, `${url}?${query}`, userAgent);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 async function requestJson(

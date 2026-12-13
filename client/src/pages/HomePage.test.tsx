@@ -1,7 +1,11 @@
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupSummary, Place, Port } from '../api/types';
+import { AuthContext } from '../auth/context';
+import type { AuthContextValue, AuthUser } from '../auth/types';
 import { makeUser, renderWithAuth } from '../test/auth';
 import { jsonResponse } from '../test/http';
 import { HomePage } from './HomePage';
@@ -17,11 +21,12 @@ function makePlace(
   category: string,
   distanceKm: number,
   address: string | null = null,
+  portId = 1,
 ): Place {
   return {
     id,
     osm_id: `osm-${id}`,
-    port_id: 1,
+    port_id: portId,
     name,
     category,
     lat: 0,
@@ -58,6 +63,34 @@ const GROUPS: GroupSummary[] = [
   makeGroup(21, 'Rotterdam Cafe Crawl', true, 3),
   makeGroup(22, 'Harbour Walk', false, 2),
 ];
+
+function StatefulHome({ initialUser }: { initialUser: AuthUser }) {
+  const [user, setUser] = useState(initialUser);
+  const value: AuthContextValue = {
+    user,
+    status: 'authenticated',
+    login: async () => user,
+    signup: async () => user,
+    logout: async () => undefined,
+    updateMe: async (input) => {
+      const next: AuthUser = {
+        ...user,
+        ...input,
+        nextPortId: input.nextPortId !== undefined ? input.nextPortId : user.nextPortId,
+      };
+      setUser(next);
+      return next;
+    },
+  };
+
+  return (
+    <MemoryRouter>
+      <AuthContext.Provider value={value}>
+        <HomePage />
+      </AuthContext.Provider>
+    </MemoryRouter>
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -131,9 +164,54 @@ describe('HomePage', () => {
       value: { updateMe },
     });
 
-    const select = await screen.findByRole('combobox', { name: 'Next port' });
-    await user.selectOptions(select, '2');
+    const input = await screen.findByRole('combobox', { name: 'Next port' });
+    await user.type(input, 'Singapore');
+    await user.click(screen.getByRole('button', { name: 'Set next port' }));
 
     expect(updateMe).toHaveBeenCalledWith({ nextPortId: 2 });
+  });
+
+  it('reloads the port data after typing a new port', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/ports') {
+        return jsonResponse(200, { ports: PORTS });
+      }
+      if (url === '/api/places?portId=1&limit=6') {
+        return jsonResponse(200, { places: PLACES });
+      }
+      if (url === '/api/groups?portId=1') {
+        return jsonResponse(200, { groups: GROUPS });
+      }
+      if (url === '/api/places?portId=2&limit=6') {
+        return jsonResponse(200, {
+          places: [makePlace(31, 'Marina Cafe', 'cafe', 0.1, null, 2)],
+        });
+      }
+      if (url === '/api/groups?portId=2') {
+        return jsonResponse(200, { groups: [] });
+      }
+      return jsonResponse(500, { error: `Unexpected request: ${url}` });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<StatefulHome initialUser={makeUser({ nextPortId: 1 })} />);
+
+    expect(await screen.findByText('Near Cafe')).toBeInTheDocument();
+
+    const input = screen.getByRole('combobox', { name: 'Next port' });
+    await user.clear(input);
+    await user.type(input, 'Singapore');
+    await user.click(screen.getByRole('button', { name: 'Set next port' }));
+
+    expect(await screen.findByText('Singapore', { selector: 'p.text-2xl' })).toBeInTheDocument();
+    expect(await screen.findByText('Marina Cafe')).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === '/api/places?portId=2&limit=6'),
+    ).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === '/api/groups?portId=2'),
+    ).toBe(true);
   });
 });

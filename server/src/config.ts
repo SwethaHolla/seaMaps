@@ -15,6 +15,12 @@ const envSchema = z.object({
   CLIENT_URL: z.string().url(),
   PORT: z.coerce.number().int().positive().default(4000),
   DEMO_VESSEL_MMSIS: z.string().optional(),
+  LATLNG_API_KEY: z.string().min(1).optional(),
+  GOOGLE_PLACES_API_KEY: z.string().min(1).optional(),
+  ASSISTANT_ENABLED: z
+    .string()
+    .optional()
+    .transform((value) => value === 'true'),
 });
 
 const parsed = envSchema.safeParse(process.env);

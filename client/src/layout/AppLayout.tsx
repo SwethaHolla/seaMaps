@@ -1,6 +1,5 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/context';
-import { ChatPanel } from '../chat/ChatPanel';
 import { formatUnreadBadge } from '../lib/unread';
 import { UpcomingMeetups } from '../meetups/UpcomingMeetups';
 import { useMyGroups } from '../mygroups/context';
@@ -83,7 +82,6 @@ export function AppLayout() {
 
         <div className="contents sm:flex sm:w-80 sm:shrink-0 sm:flex-col sm:gap-4">
           <UpcomingMeetups />
-          <ChatPanel />
         </div>
       </div>
 

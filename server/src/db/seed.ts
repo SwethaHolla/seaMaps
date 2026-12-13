@@ -1,16 +1,16 @@
 import bcrypt from 'bcrypt';
-import { fetchLatLngPlaces } from './seed-data/latlng';
-import type { LatLngCategory } from './seed-data/latlng';
-import { buildOverpassQuery, toSeedPlaces } from './seed-data/overpass';
-import type { OverpassResponse, SeedPlace } from './seed-data/overpass';
+import {
+  fetchCafesAndRestaurants,
+  fetchOverpassPlaces,
+  mergePlaces,
+  searchPointsForPort,
+} from './place-sources';
+import type { SeedPlace } from './seed-data/overpass';
 import { PORT_ALIASES } from './seed-data/port-aliases';
 import { PORTS } from './seed-data/ports';
+import { upsertPlaces } from './places';
 import { pool, query } from './pool';
 
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-const USER_AGENT = 'SeaMaps seed script (contact: admin@seamaps.app)';
-const OVERPASS_REQUEST_TIMEOUT_MS = 60_000;
-const RETRY_DELAY_MS = 5_000;
 const PAUSE_BETWEEN_PORTS_MS = 2_000;
 const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const BCRYPT_COST = 12;
@@ -35,39 +35,6 @@ function demoMmsis(): string[] {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function requestOverpass(overpassQuery: string): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), OVERPASS_REQUEST_TIMEOUT_MS);
-  try {
-    return await fetch(OVERPASS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': USER_AGENT,
-      },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function fetchOverpass(overpassQuery: string): Promise<OverpassResponse> {
-  let response = await requestOverpass(overpassQuery);
-
-  if (response.status === 429 || response.status === 504) {
-    await sleep(RETRY_DELAY_MS);
-    response = await requestOverpass(overpassQuery);
-  }
-
-  if (!response.ok) {
-    throw new Error(`Overpass responded with HTTP ${response.status}`);
-  }
-
-  return (await response.json()) as OverpassResponse;
 }
 
 async function upsertPorts(): Promise<Map<string, number>> {
@@ -148,37 +115,11 @@ async function needsRefresh(portId: number): Promise<boolean> {
   return Date.now() - newest.getTime() > REFRESH_AFTER_MS;
 }
 
-async function upsertPlaces(portId: number, places: SeedPlace[]): Promise<void> {
-  for (const place of places) {
-    await query(
-      `INSERT INTO places (osm_id, port_id, name, category, lat, lng, address, opening_hours, fetched_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-       ON CONFLICT (osm_id) DO UPDATE SET
-         port_id = EXCLUDED.port_id,
-         name = EXCLUDED.name,
-         category = EXCLUDED.category,
-         lat = EXCLUDED.lat,
-         lng = EXCLUDED.lng,
-         address = EXCLUDED.address,
-         opening_hours = EXCLUDED.opening_hours,
-         fetched_at = now()`,
-      [
-        place.osmId,
-        portId,
-        place.name,
-        place.category,
-        place.lat,
-        place.lng,
-        place.address,
-        place.openingHours,
-      ],
-    );
-  }
-}
-
-const LATLNG_CATEGORIES: LatLngCategory[] = ['restaurant', 'cafe'];
-
-async function seedPlaces(portIds: Map<string, number>, latLngKey: string): Promise<void> {
+async function seedPlaces(
+  portIds: Map<string, number>,
+  latLngKey: string,
+  googlePlacesKey: string | null,
+): Promise<void> {
   for (const port of PORTS) {
     const portId = portIds.get(port.name);
     if (portId === undefined) {
@@ -190,28 +131,31 @@ async function seedPlaces(portIds: Map<string, number>, latLngKey: string): Prom
       continue;
     }
 
-    console.log(`Fetching places near ${port.name}...`);
-    const places: SeedPlace[] = [];
+    console.log(`Fetching places near ${port.name} (port and city)...`);
+    const points = searchPointsForPort(port);
+    const lists: SeedPlace[][] = [];
 
-    try {
-      const data = await fetchOverpass(buildOverpassQuery(port.lat, port.lng));
-      places.push(...toSeedPlaces(data.elements));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`  Failed to fetch Overpass places: ${message}`);
-    }
-
-    for (const category of LATLNG_CATEGORIES) {
+    for (const point of points) {
       try {
-        const fetched = await fetchLatLngPlaces(port.lat, port.lng, category, latLngKey);
-        places.push(...fetched);
-        console.log(`  Fetched ${fetched.length} ${category} places from LatLng.`);
+        lists.push(await fetchOverpassPlaces(point.lat, point.lng));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`  Failed to fetch LatLng ${category} places: ${message}`);
+        console.error(`  Failed to fetch Overpass places: ${message}`);
       }
     }
 
+    try {
+      const cafesAndRestaurants = await fetchCafesAndRestaurants(points, {
+        latLngKey,
+        googlePlacesKey,
+      });
+      lists.push(cafesAndRestaurants);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`  Failed to fetch cafe and restaurant places: ${message}`);
+    }
+
+    const places = mergePlaces(lists);
     if (places.length > 0) {
       await upsertPlaces(portId, places);
       console.log(`  Upserted ${places.length} places.`);
@@ -447,7 +391,7 @@ async function run(): Promise<void> {
   console.log(`Seeded ${portIds.size} ports.`);
 
   await seedPortAliases(portIds);
-  await seedPlaces(portIds, latLngKey);
+  await seedPlaces(portIds, latLngKey, process.env.GOOGLE_PLACES_API_KEY ?? null);
   await seedDemoData(portIds);
   await printPlaceCounts();
 }

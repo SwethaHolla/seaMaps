@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupSummary, PlaceBase, Port } from '../api/types';
-import { useChat } from '../chat/context';
 import { renderWithAuth } from '../test/auth';
 import { jsonResponse } from '../test/http';
 import { PlaceDetailPage } from './PlaceDetailPage';
@@ -57,11 +56,6 @@ const GROUPS: GroupSummary[] = [
   makeGroup(22, 'Harbour Walk', false, 2),
 ];
 
-function ChatProbe() {
-  const { isOpen, placeId } = useChat();
-  return <p data-testid="chat-probe">{isOpen ? `open:${placeId}` : 'closed'}</p>;
-}
-
 function stubPlaceFetch() {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -87,12 +81,9 @@ function stubPlaceFetch() {
 
 function renderPlace() {
   return renderWithAuth(
-    <>
-      <ChatProbe />
-      <Routes>
-        <Route path="/places/:id" element={<PlaceDetailPage />} />
-      </Routes>
-    </>,
+    <Routes>
+      <Route path="/places/:id" element={<PlaceDetailPage />} />
+    </Routes>,
     { route: '/places/5' },
   );
 }
@@ -103,8 +94,7 @@ afterEach(() => {
 });
 
 describe('PlaceDetailPage', () => {
-  it('shows the place details, distance and my groups, and opens the assistant', async () => {
-    const user = userEvent.setup();
+  it('shows the place details, Google Maps link and my groups', async () => {
     stubPlaceFetch();
 
     renderPlace();
@@ -115,14 +105,15 @@ describe('PlaceDetailPage', () => {
     expect(screen.getByText('Mo-Su 09:00-22:00')).toBeInTheDocument();
     expect(await screen.findByText('1.1 km')).toBeInTheDocument();
 
+    expect(screen.getByRole('link', { name: 'View on Google Maps' })).toHaveAttribute(
+      'href',
+      'https://www.google.com/maps/search/?api=1&query=0.01,0',
+    );
+
     expect(
       await screen.findByRole('option', { name: 'Rotterdam Cafe Crawl' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Harbour Walk' })).not.toBeInTheDocument();
-
-    expect(screen.getByTestId('chat-probe')).toHaveTextContent('closed');
-    await user.click(screen.getByRole('button', { name: 'Ask SeaMaps about this' }));
-    expect(screen.getByTestId('chat-probe')).toHaveTextContent('open:5');
   });
 
   it('adds the place to a chosen group', async () => {

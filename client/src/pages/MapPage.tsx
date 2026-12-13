@@ -1,10 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import { getMyShip, getPlaces, getPorts } from '../api/resources';
-import type { Place } from '../api/types';
+import { ApiError } from '../api/client';
+import {
+  getMyShip,
+  getPlaces,
+  getPortVessels,
+  getPorts,
+  getShipByMmsi,
+  refreshPlaces,
+} from '../api/resources';
+import type { Place, Port, ShipPosition } from '../api/types';
 import { useAuth } from '../auth/context';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { PortPicker } from '../components/PortPicker';
 import { Skeleton } from '../components/Skeleton';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
@@ -14,10 +24,12 @@ import {
   TILE_ATTRIBUTION,
   TILE_URL,
   userMarkerIcon,
+  vesselMarkerIcon,
 } from '../lib/map';
-import { categoryLabel } from '../lib/places';
+import { categoryLabel, googleMapsUrl } from '../lib/places';
 
 const EMPTY_PLACES: Place[] = [];
+const EMPTY_SHIPS: ShipPosition[] = [];
 
 function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const toRad = (value: number) => (value * Math.PI) / 180;
@@ -73,18 +85,71 @@ function FitPortAndShip({
   return null;
 }
 
-function NoPort() {
+function FitPortAndPlaces({
+  port,
+  places,
+}: {
+  port: [number, number];
+  places: { lat: number; lng: number }[];
+}) {
+  const map = useMap();
+  const portLat = port[0];
+  const portLng = port[1];
+
+  useEffect(() => {
+    if (places.length === 0) {
+      return;
+    }
+
+    let minLat = portLat;
+    let maxLat = portLat;
+    let minLng = portLng;
+    let maxLng = portLng;
+    for (const place of places) {
+      minLat = Math.min(minLat, place.lat);
+      maxLat = Math.max(maxLat, place.lat);
+      minLng = Math.min(minLng, place.lng);
+      maxLng = Math.max(maxLng, place.lng);
+    }
+
+    map.fitBounds(
+      [
+        [minLat, minLng],
+        [maxLat, maxLng],
+      ],
+      { padding: [48, 48], maxZoom: 13 },
+    );
+  }, [portLat, portLng, places, map]);
+
+  return null;
+}
+
+function NoPort({
+  ports,
+  onSelect,
+}: {
+  ports: Port[];
+  onSelect: (port: Port) => Promise<void>;
+}) {
   return (
-    <section className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center">
+    <section className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
       <h1 className="text-lg font-semibold text-slate-100">Map</h1>
       <p className="mt-2 text-sm text-slate-400">
-        Set your next port to see it and the nearby places on the map.
+        Type where you will dock next to load its places and nearby ships on the map.
       </p>
+      <div className="mt-4 max-w-xl">
+        <PortPicker
+          ports={ports}
+          currentPortId={null}
+          onSelect={onSelect}
+          submitLabel="Load port map"
+        />
+      </div>
       <Link
         to="/"
         className="mt-4 inline-block text-sm font-medium text-cyan-300 hover:text-cyan-200"
       >
-        Choose your next port
+        Back to home
       </Link>
     </section>
   );
@@ -117,19 +182,39 @@ function CategoryChip({
 }
 
 export function MapPage() {
-  const { user } = useAuth();
+  const { user, updateMe } = useAuth();
   const nextPortId = user?.nextPortId ?? null;
 
   const ports = useAsyncData(() => getPorts(), []);
+  const [placesReload, setPlacesReload] = useState(0);
   const places = useAsyncData(
     () => (nextPortId === null ? Promise.resolve(EMPTY_PLACES) : getPlaces(nextPortId, 200)),
+    [nextPortId, placesReload],
+  );
+  const portVessels = useAsyncData(
+    () => (nextPortId === null ? Promise.resolve(EMPTY_SHIPS) : getPortVessels(nextPortId)),
     [nextPortId],
   );
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const categoryPlaces = useAsyncData(
+    () =>
+      nextPortId === null || activeCategory === null
+        ? Promise.resolve(EMPTY_PLACES)
+        : getPlaces(nextPortId, 200, activeCategory),
+    [nextPortId, activeCategory, placesReload],
+  );
+  const [mmsiInput, setMmsiInput] = useState(user?.vesselMmsi ?? '');
+  const [viewMmsi, setViewMmsi] = useState(user?.vesselMmsi ?? '');
+  const [mmsiError, setMmsiError] = useState<string | null>(null);
   const [shipReload, setShipReload] = useState(0);
   const ship = useAsyncData(
-    () => (user?.vesselMmsi ? getMyShip() : Promise.resolve(null)),
-    [user?.vesselMmsi, shipReload],
+    () =>
+      viewMmsi === ''
+        ? Promise.resolve(null)
+        : viewMmsi === user?.vesselMmsi
+          ? getMyShip()
+          : getShipByMmsi(viewMmsi),
+    [viewMmsi, user?.vesselMmsi, shipReload],
   );
   const [focusView, setFocusView] = useState<{
     center: [number, number];
@@ -138,6 +223,8 @@ export function MapPage() {
   const [userPosition, setUserPosition] = useState<[number, number] | null>(null);
   const [locateMessage, setLocateMessage] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<number | null>(null);
 
   const port =
@@ -146,6 +233,8 @@ export function MapPage() {
       : undefined;
 
   const allPlaces = places.status === 'success' ? places.data : EMPTY_PLACES;
+  const nearbyShips = portVessels.status === 'success' ? portVessels.data : EMPTY_SHIPS;
+  const visibleNearbyShips = nearbyShips.filter((vessel) => vessel.mmsi !== viewMmsi);
   const shipData = ship.status === 'success' ? ship.data : null;
   const shipDistance =
     shipData && port ? distanceKm(shipData.lat, shipData.lng, port.lat, port.lng) : null;
@@ -162,10 +251,17 @@ export function MapPage() {
     return list;
   }, [allPlaces]);
 
-  const visiblePlaces =
-    activeCategory === null
-      ? allPlaces
-      : allPlaces.filter((place) => place.category === activeCategory);
+  const categoryList = categoryPlaces.status === 'success' ? categoryPlaces.data : null;
+
+  const visiblePlaces = useMemo(() => {
+    if (activeCategory === null) {
+      return allPlaces;
+    }
+    if (categoryList !== null) {
+      return categoryList;
+    }
+    return allPlaces.filter((place) => place.category === activeCategory);
+  }, [activeCategory, allPlaces, categoryList]);
 
   const selectedPlace =
     visiblePlaces.find((place) => place.id === selectedPlaceId) ??
@@ -215,16 +311,68 @@ export function MapPage() {
     }
   }
 
-  if (nextPortId === null) {
-    return <NoPort />;
+  function handleMmsiSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = mmsiInput.trim();
+    if (trimmed !== '' && !/^[0-9]{9}$/.test(trimmed)) {
+      setMmsiError('MMSI must be 9 digits');
+      return;
+    }
+    setMmsiError(null);
+    setViewMmsi(trimmed);
   }
 
-  if (ports.status === 'loading' || places.status === 'loading') {
+  function handleSelectVessel(mmsi: string) {
+    setMmsiInput(mmsi);
+    setMmsiError(null);
+    setViewMmsi(mmsi);
+  }
+
+  async function handleRefreshPlaces() {
+    if (nextPortId === null) {
+      return;
+    }
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      await refreshPlaces(nextPortId);
+      setPlacesReload((value) => value + 1);
+    } catch (err) {
+      setRefreshError(
+        err instanceof ApiError ? err.message : 'Could not look for new places right now.',
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function handleSelectPort(next: Port) {
+    await updateMe({ nextPortId: next.id });
+    setActiveCategory(null);
+    setSelectedPlaceId(null);
+    setLocateMessage(null);
+    setUserPosition(null);
+    setFocusView({ center: [next.lat, next.lng], zoom: 13 });
+    setMmsiInput(user?.vesselMmsi ?? '');
+    setViewMmsi(user?.vesselMmsi ?? '');
+    setMmsiError(null);
+    setShipReload((value) => value + 1);
+  }
+
+  if (ports.status === 'loading') {
     return <Skeleton className="h-[60vh] w-full rounded-2xl" />;
   }
 
   if (ports.status === 'error') {
     return <ErrorNotice message={ports.message} />;
+  }
+
+  if (nextPortId === null) {
+    return <NoPort ports={ports.data} onSelect={handleSelectPort} />;
+  }
+
+  if (places.status === 'loading') {
+    return <Skeleton className="h-[60vh] w-full rounded-2xl" />;
   }
 
   if (places.status === 'error') {
@@ -244,7 +392,10 @@ export function MapPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-100">{port.name}</h1>
-          <p className="text-sm text-slate-400">{port.country} · places within 3 km</p>
+          <p className="text-sm text-slate-400">
+            {port.country} · places near the port and city
+            {nearbyShips.length > 0 ? ` · ${nearbyShips.length} ships nearby` : ''}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {shipData && (
@@ -253,9 +404,17 @@ export function MapPage() {
               onClick={handleShowShip}
               className="rounded-lg border border-emerald-500/60 px-3 py-2 text-sm font-medium text-emerald-300 transition hover:border-emerald-400 disabled:opacity-60"
             >
-              Show ship
+              Center on ship
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleRefreshPlaces}
+            disabled={refreshing}
+            className="rounded-lg border border-cyan-500/60 px-3 py-2 text-sm font-medium text-cyan-300 transition hover:border-cyan-400 disabled:opacity-60"
+          >
+            {refreshing ? 'Looking for places…' : 'Find more places'}
+          </button>
           <button
             type="button"
             onClick={handleLocate}
@@ -267,40 +426,79 @@ export function MapPage() {
         </div>
       </div>
 
-      {user?.vesselMmsi && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2">
-          <p className="text-sm text-slate-400">
-            {shipData ? (
-              <>
-                <span className="font-medium text-emerald-300">
-                  {shipData.name ?? 'Your ship'}
-                </span>{' '}
-                (MMSI {shipData.mmsi}) was{' '}
-                {shipDistance !== null ? `${shipDistance.toFixed(1)} km` : 'some distance'} from{' '}
-                {port.name} at {new Date(shipData.updatedAt).toLocaleString()}.
-              </>
-            ) : ship.status === 'loading' ? (
-              `Checking the AIS position for MMSI ${user.vesselMmsi}…`
-            ) : ship.status === 'error' ? (
-              'Could not load the ship position.'
-            ) : (
-              <>
-                No AIS position yet for MMSI {user.vesselMmsi}. The AIS job refreshes about every
-                30 minutes.
-              </>
-            )}
-          </p>
-          {!shipData && (
+      {refreshError && <ErrorNotice message={refreshError} />}
+
+      <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+        <PortPicker
+          ports={ports.data}
+          currentPortId={nextPortId}
+          onSelect={handleSelectPort}
+          submitLabel="Load this port"
+        />
+      </div>
+
+      <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+        <form className="flex flex-wrap items-end gap-2" onSubmit={handleMmsiSubmit} noValidate>
+          <label htmlFor="map-mmsi" className="min-w-48 flex-1">
+            <span className="text-sm font-medium text-slate-200">MMSI</span>
+            <input
+              id="map-mmsi"
+              value={mmsiInput}
+              onChange={(event) => setMmsiInput(event.target.value)}
+              inputMode="numeric"
+              placeholder="9-digit MMSI"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none transition focus:border-cyan-400"
+              aria-invalid={mmsiError ? true : undefined}
+              aria-describedby={mmsiError ? 'map-mmsi-error' : undefined}
+            />
+          </label>
+          <button
+            type="submit"
+            className="rounded-lg border border-cyan-500/60 px-3 py-2 text-sm font-medium text-cyan-300 transition hover:border-cyan-400"
+          >
+            Show ship
+          </button>
+          {!shipData && viewMmsi !== '' && (
             <button
               type="button"
               onClick={() => setShipReload((value) => value + 1)}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:border-slate-500"
+              className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500"
             >
               Refresh ship
             </button>
           )}
-        </div>
-      )}
+        </form>
+
+        {mmsiError && (
+          <p id="map-mmsi-error" role="alert" className="mt-2 text-sm text-rose-300">
+            {mmsiError}
+          </p>
+        )}
+
+        <p className="mt-2 text-sm text-slate-400">
+          {viewMmsi === '' ? (
+            'Enter an MMSI to view any ship. Nearby ships are shown on the map.'
+          ) : shipData ? (
+            <>
+              <span className="font-medium text-emerald-300">
+                {shipData.name ?? 'Selected ship'}
+              </span>{' '}
+              (MMSI {shipData.mmsi}) was{' '}
+              {shipDistance !== null ? `${shipDistance.toFixed(1)} km` : 'some distance'} from{' '}
+              {port.name} at {new Date(shipData.updatedAt).toLocaleString()}.
+            </>
+          ) : ship.status === 'loading' ? (
+            `Checking the AIS position for MMSI ${viewMmsi}.`
+          ) : ship.status === 'error' ? (
+            ship.message
+          ) : (
+            <>
+              No AIS position found for MMSI {viewMmsi}. Positions are collected for vessels near
+              the 10 ports.
+            </>
+          )}
+        </p>
+      </div>
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
         <CategoryChip active={activeCategory === null} onClick={() => setActiveCategory(null)}>
@@ -330,12 +528,13 @@ export function MapPage() {
             from={center}
             to={shipData ? [shipData.lat, shipData.lng] : null}
           />
+          {!shipData && <FitPortAndPlaces port={center} places={visiblePlaces} />}
 
           {shipData && (
             <Polyline
               positions={[center, [shipData.lat, shipData.lng]]}
               pathOptions={{
-                color: '#34d399',
+                color: '#ef4444',
                 weight: 2,
                 opacity: 0.7,
                 dashArray: '6 8',
@@ -350,10 +549,38 @@ export function MapPage() {
           </Popup>
         </Marker>
 
-        {shipData && (
-          <Marker position={[shipData.lat, shipData.lng]} icon={shipMarkerIcon(shipData.heading)}>
+        {visibleNearbyShips.map((vessel) => (
+          <Marker
+            key={vessel.mmsi}
+            position={[vessel.lat, vessel.lng]}
+            icon={vesselMarkerIcon(vessel.heading)}
+            alt={`Nearby ship ${vessel.mmsi}`}
+            eventHandlers={{ click: () => handleSelectVessel(vessel.mmsi) }}
+          >
             <Popup>
-              <p className="font-medium">{shipData.name ?? 'Your ship'}</p>
+              <p className="font-medium">{vessel.name ?? 'Unknown vessel'}</p>
+              <p className="text-xs text-slate-500">MMSI {vessel.mmsi}</p>
+              {vessel.sog !== null && (
+                <p className="text-xs text-slate-500">{vessel.sog.toFixed(1)} kn over ground</p>
+              )}
+              <p className="text-xs text-slate-500">
+                Last position {new Date(vessel.updatedAt).toLocaleString()}
+              </p>
+              <button type="button" onClick={() => handleSelectVessel(vessel.mmsi)}>
+                View this ship
+              </button>
+            </Popup>
+          </Marker>
+        ))}
+
+        {shipData && (
+          <Marker
+            position={[shipData.lat, shipData.lng]}
+            icon={shipMarkerIcon(shipData.heading)}
+            alt={`Selected ship ${shipData.mmsi}`}
+          >
+            <Popup>
+              <p className="font-medium">{shipData.name ?? 'Selected ship'}</p>
               <p className="text-xs text-slate-500">MMSI {shipData.mmsi}</p>
               {shipData.sog !== null && (
                 <p className="text-xs text-slate-500">{shipData.sog.toFixed(1)} kn over ground</p>
@@ -401,6 +628,23 @@ export function MapPage() {
         ))}
       </MapContainer>
 
+      <p className="text-xs text-slate-500">
+        Nearby ships come from{' '}
+        <a
+          href="https://openwaters.io/ais/"
+          target="_blank"
+          rel="noreferrer"
+          className="text-cyan-300 hover:text-cyan-200"
+        >
+          Open Waters AIS
+        </a>{' '}
+        and are within about 15 km of {port.name}. Positions refresh about every 30 minutes.
+      </p>
+
+      {portVessels.status === 'error' && (
+        <p className="text-xs text-rose-300">Nearby ships could not be loaded.</p>
+      )}
+
       {selectedPlace ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">
           <div className="flex items-start justify-between gap-3">
@@ -438,12 +682,22 @@ export function MapPage() {
             )}
           </dl>
 
-          <Link
-            to={`/places/${selectedPlace.id}`}
-            className="mt-3 inline-block text-sm font-medium text-cyan-300 hover:text-cyan-200"
-          >
-            View place
-          </Link>
+          <div className="mt-3 flex flex-wrap items-center gap-4">
+            <Link
+              to={`/places/${selectedPlace.id}`}
+              className="text-sm font-medium text-cyan-300 hover:text-cyan-200"
+            >
+              View place
+            </Link>
+            <a
+              href={googleMapsUrl(selectedPlace)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm font-medium text-cyan-300 hover:text-cyan-200"
+            >
+              View on Google Maps
+            </a>
+          </div>
         </section>
       ) : (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">

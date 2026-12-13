@@ -20,6 +20,20 @@ function makePort(overrides: Partial<PortRow> = {}): PortRow {
   return { id: 1, name: 'Rotterdam', country: 'Netherlands', lat: 51.95, lng: 4.14, ...overrides };
 }
 
+function makeShip(overrides: Record<string, unknown> = {}) {
+  return {
+    mmsi: '123456789',
+    name: 'MV Horizon',
+    lat: 51.95,
+    lng: 4.5,
+    sog: 12.4,
+    cog: 86.7,
+    heading: 87,
+    updated_at: new Date('2026-01-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
 function makePlace(overrides: Partial<PlaceRow> = {}): PlaceRow {
   return {
     id: 5,
@@ -54,6 +68,52 @@ describe('GET /api/ports', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ports).toEqual([makePort()]);
+  });
+});
+
+describe('GET /api/ports/:id/vessels', () => {
+  it('requires a session', async () => {
+    const res = await request(app).get('/api/ports/1/vessels');
+    expect(res.status).toBe(401);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-numeric port id', async () => {
+    const res = await get('/api/ports/abc/vessels');
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 for an unknown port', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const res = await get('/api/ports/999/vessels');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('Port not found');
+  });
+
+  it('lists vessels near the port', async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ id: 1 }] })
+      .mockResolvedValueOnce({ rows: [makeShip()] });
+
+    const res = await get('/api/ports/1/vessels');
+
+    expect(res.status).toBe(200);
+    expect(res.body.vessels).toEqual([
+      {
+        mmsi: '123456789',
+        name: 'MV Horizon',
+        lat: 51.95,
+        lng: 4.5,
+        sog: 12.4,
+        cog: 86.7,
+        heading: 87,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect(mockQuery.mock.calls[1][1]).toEqual([1]);
   });
 });
 

@@ -12,8 +12,10 @@ import { groupsRouter } from './routes/groups';
 import { meRouter } from './routes/me';
 import { placesRouter } from './routes/places';
 import { portsRouter } from './routes/ports';
+import { vesselsRouter } from './routes/vessels';
 
 export const app = express();
+export default app;
 
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -42,6 +44,7 @@ app.use('/api/auth', authRateLimit, authRouter);
 app.use('/api/me', meRouter);
 app.use('/api/ports', portsRouter);
 app.use('/api/places', placesRouter);
+app.use('/api/vessels', vesselsRouter);
 app.use('/api/crew', crewRouter);
 app.use('/api/groups', groupsRouter);
 app.use('/api/chat', chatRouter);

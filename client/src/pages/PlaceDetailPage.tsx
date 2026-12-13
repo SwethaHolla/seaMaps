@@ -4,13 +4,12 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { addPlaceToGroup, getGroups, getPlace, getPorts } from '../api/resources';
 import type { PlaceBase } from '../api/types';
-import { useChat } from '../chat/context';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { Skeleton } from '../components/Skeleton';
 import { StaticPlaceMap } from '../components/StaticPlaceMap';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { haversineKm } from '../lib/geo';
-import { categoryLabel } from '../lib/places';
+import { categoryLabel, googleMapsUrl } from '../lib/places';
 
 function PlaceNotFound() {
   return (
@@ -139,31 +138,6 @@ function AddToGroup({ portId, placeId }: { portId: number; placeId: number }) {
   );
 }
 
-function AskAssistant({ placeId }: { placeId: number }) {
-  const { openChat } = useChat();
-
-  return (
-    <section
-      aria-labelledby="ask-assistant-heading"
-      className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
-    >
-      <h2 id="ask-assistant-heading" className="text-lg font-semibold text-slate-100">
-        Ask SeaMaps
-      </h2>
-      <p className="mt-2 text-sm text-slate-400">
-        Get a quick take on this place before you head ashore.
-      </p>
-      <button
-        type="button"
-        onClick={() => openChat(placeId)}
-        className="mt-3 rounded-lg border border-cyan-400/60 px-4 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-400/10"
-      >
-        Ask SeaMaps about this
-      </button>
-    </section>
-  );
-}
-
 export function PlaceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const placeId = Number(id);
@@ -212,6 +186,14 @@ export function PlaceDetailPage() {
         </Link>
         <h1 className="mt-2 text-2xl font-semibold text-slate-100">{placeData.name}</h1>
         <p className="mt-1 text-sm text-slate-400">{categoryLabel(placeData.category)}</p>
+        <a
+          href={googleMapsUrl(placeData)}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-3 inline-block rounded-lg border border-cyan-500/60 px-3 py-2 text-sm font-medium text-cyan-300 transition hover:border-cyan-400"
+        >
+          View on Google Maps
+        </a>
       </div>
 
       <StaticPlaceMap place={placeData} />
@@ -239,8 +221,6 @@ export function PlaceDetailPage() {
       )}
 
       <AddToGroup portId={placeData.port_id} placeId={placeData.id} />
-
-      <AskAssistant placeId={placeData.id} />
     </div>
   );
 }

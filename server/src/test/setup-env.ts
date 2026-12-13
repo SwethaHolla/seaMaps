@@ -8,3 +8,5 @@ process.env.JWT_EXPIRES_IN ??= '7d';
 process.env.GEMINI_API_KEY ??= 'test-gemini-key';
 process.env.GEMINI_MODEL ??= 'test-gemini-model';
 process.env.CLIENT_URL ??= 'http://localhost:5173';
+process.env.LATLNG_API_KEY ??= 'test-latlng-key';
+process.env.ASSISTANT_ENABLED ??= 'true';
